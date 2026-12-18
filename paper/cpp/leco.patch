@@ -1,0 +1,209 @@
+diff --git a/headers/ALEX/alex.h b/headers/ALEX/alex.h
+index b44f22f..3fb3bfe 100644
+--- a/headers/ALEX/alex.h
++++ b/headers/ALEX/alex.h
+@@ -626,2 +626,3 @@ class Alex {
+-      data_node_allocator().destroy(static_cast<data_node_type*>(node));
+-      data_node_allocator().deallocate(static_cast<data_node_type*>(node), 1);
++      auto alloc = data_node_allocator();
++      std::allocator_traits<decltype(alloc)>::destroy(alloc, static_cast<data_node_type*>(node));
++      alloc.deallocate(static_cast<data_node_type*>(node), 1);
+@@ -629,2 +630,3 @@ class Alex {
+-      model_node_allocator().destroy(static_cast<model_node_type*>(node));
+-      model_node_allocator().deallocate(static_cast<model_node_type*>(node), 1);
++      auto alloc = model_node_allocator();
++      std::allocator_traits<decltype(alloc)>::destroy(alloc, static_cast<model_node_type*>(node));
++      alloc.deallocate(static_cast<model_node_type*>(node), 1);
+@@ -2820 +2822 @@ class Alex {
+-      int bit_pos = static_cast<int>(63 - _lzcnt_u64(cur_bitmap_data_));
++      int bit_pos = static_cast<int>(63 - __builtin_clzll(cur_bitmap_data_));
+@@ -2946 +2948 @@ class Alex {
+-      int bit_pos = static_cast<int>(63 - _lzcnt_u64(cur_bitmap_data_));
++      int bit_pos = static_cast<int>(63 - __builtin_clzll(cur_bitmap_data_));
+diff --git a/headers/ALEX/alex_base.h b/headers/ALEX/alex_base.h
+index 540c22a..f6c636f 100644
+--- a/headers/ALEX/alex_base.h
++++ b/headers/ALEX/alex_base.h
+@@ -27,0 +28 @@
++#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+@@ -29,0 +31 @@
++#endif
+@@ -176 +178 @@ inline int count_ones(uint64_t value) {
+-  return static_cast<int>(_mm_popcnt_u64(value));
++  return static_cast<int>(__builtin_popcountll(value));
+@@ -372 +374 @@ class CPUID {
+-#ifdef _WIN32
++#if defined(_WIN32)
+@@ -374 +376 @@ class CPUID {
+-#else
++#elif defined(__x86_64__) || defined(__i386__)
+@@ -377,0 +380,4 @@ class CPUID {
++#else
++    (void)i;
++    (void)j;
++    regs[0] = regs[1] = regs[2] = regs[3] = 0;
+diff --git a/headers/ALEX/alex_nodes.h b/headers/ALEX/alex_nodes.h
+index 219757f..c516077 100644
+--- a/headers/ALEX/alex_nodes.h
++++ b/headers/ALEX/alex_nodes.h
+@@ -71,2 +71,2 @@ class AlexModelNode : public AlexNode<T, P> {
+-  typedef typename Alloc::template rebind<self_type>::other alloc_type;
+-  typedef typename Alloc::template rebind<AlexNode<T, P>*>::other
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<self_type> alloc_type;
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<AlexNode<T, P>*>
+@@ -297,5 +297,5 @@ class AlexDataNode : public AlexNode<T, P> {
+-  typedef typename Alloc::template rebind<self_type>::other alloc_type;
+-  typedef typename Alloc::template rebind<T>::other key_alloc_type;
+-  typedef typename Alloc::template rebind<P>::other payload_alloc_type;
+-  typedef typename Alloc::template rebind<V>::other value_alloc_type;
+-  typedef typename Alloc::template rebind<uint64_t>::other bitmap_alloc_type;
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<self_type> alloc_type;
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<T> key_alloc_type;
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<P> payload_alloc_type;
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<V> value_alloc_type;
++  typedef typename std::allocator_traits<Alloc>::template rebind_alloc<uint64_t> bitmap_alloc_type;
+@@ -550 +550 @@ class AlexDataNode : public AlexNode<T, P> {
+-      num_keys += _mm_popcnt_u64(bitmap_data);
++      num_keys += __builtin_popcountll(bitmap_data);
+@@ -555 +555 @@ class AlexDataNode : public AlexNode<T, P> {
+-      num_keys += _mm_popcnt_u64(left_bitmap_data);
++      num_keys += __builtin_popcountll(left_bitmap_data);
+@@ -557 +557 @@ class AlexDataNode : public AlexNode<T, P> {
+-        num_keys += _mm_popcnt_u64(bitmap_[i]);
++        num_keys += __builtin_popcountll(bitmap_[i]);
+@@ -563 +563 @@ class AlexDataNode : public AlexNode<T, P> {
+-        num_keys += _mm_popcnt_u64(right_bitmap_data);
++        num_keys += __builtin_popcountll(right_bitmap_data);
+@@ -1940 +1940 @@ class AlexDataNode : public AlexNode<T, P> {
+-         _mm_popcnt_u64(bitmap_[bitmap_pos]) ==
++         __builtin_popcountll(bitmap_[bitmap_pos]) ==
+@@ -1957 +1957 @@ class AlexDataNode : public AlexNode<T, P> {
+-                             static_cast<int>(_lzcnt_u64(~left_bitmap_data)) -
++                             static_cast<int>(__builtin_clzll(~left_bitmap_data)) -
+@@ -1960 +1960 @@ class AlexDataNode : public AlexNode<T, P> {
+-                              static_cast<int>(_tzcnt_u64(~right_bitmap_data));
++                              static_cast<int>(__builtin_ctzll(~right_bitmap_data));
+@@ -1969 +1969 @@ class AlexDataNode : public AlexNode<T, P> {
+-                             static_cast<int>(_lzcnt_u64(~left_bitmap_data)) -
++                             static_cast<int>(__builtin_clzll(~left_bitmap_data)) -
+@@ -1978 +1978 @@ class AlexDataNode : public AlexNode<T, P> {
+-                    _tzcnt_u64(~bitmap_[bitmap_pos + bitmap_distance + 1]));
++                    __builtin_ctzll(~bitmap_[bitmap_pos + bitmap_distance + 1]));
+@@ -1990 +1990 @@ class AlexDataNode : public AlexNode<T, P> {
+-                              static_cast<int>(_tzcnt_u64(~right_bitmap_data));
++                              static_cast<int>(__builtin_ctzll(~right_bitmap_data));
+@@ -1999 +1999 @@ class AlexDataNode : public AlexNode<T, P> {
+-                      _lzcnt_u64(~bitmap_[bitmap_pos - bitmap_distance - 1])) -
++                      __builtin_clzll(~bitmap_[bitmap_pos - bitmap_distance - 1])) -
+@@ -2017 +2017 @@ class AlexDataNode : public AlexNode<T, P> {
+-            return ((i + 1) << 6) - static_cast<int>(_lzcnt_u64(~bitmap_[i])) -
++            return ((i + 1) << 6) - static_cast<int>(__builtin_clzll(~bitmap_[i])) -
+@@ -2025 +2025 @@ class AlexDataNode : public AlexNode<T, P> {
+-                (i << 6) + static_cast<int>(_tzcnt_u64(~bitmap_[i]));
++                (i << 6) + static_cast<int>(__builtin_ctzll(~bitmap_[i]));
+@@ -2048 +2048 @@ class AlexDataNode : public AlexNode<T, P> {
+-            static_cast<int>(_tzcnt_u64(bitmap_right_gaps)) - bit_pos;
++            static_cast<int>(__builtin_ctzll(bitmap_right_gaps)) - bit_pos;
+@@ -2052 +2052 @@ class AlexDataNode : public AlexNode<T, P> {
+-            64 + static_cast<int>(_tzcnt_u64(~bitmap_[bitmap_pos + 1])) -
++            64 + static_cast<int>(__builtin_ctzll(~bitmap_[bitmap_pos + 1])) -
+@@ -2062 +2062 @@ class AlexDataNode : public AlexNode<T, P> {
+-            bit_pos - (63 - static_cast<int>(_lzcnt_u64(bitmap_left_gaps)));
++            bit_pos - (63 - static_cast<int>(__builtin_clzll(bitmap_left_gaps)));
+@@ -2066 +2066 @@ class AlexDataNode : public AlexNode<T, P> {
+-            bit_pos + static_cast<int>(_lzcnt_u64(~bitmap_[bitmap_pos - 1])) +
++            bit_pos + static_cast<int>(__builtin_clzll(~bitmap_[bitmap_pos - 1])) +
+diff --git a/headers/art/art32.h b/headers/art/art32.h
+index 1445b2e..18be22a 100644
+--- a/headers/art/art32.h
++++ b/headers/art/art32.h
+@@ -3,0 +4 @@
++#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+@@ -4,0 +6 @@
++#endif
+@@ -233,6 +235,3 @@ private:
+-      __m128i cmp = _mm_cmpeq_epi8(
+-        _mm_set1_epi8(flipSign(keyByte)),
+-        _mm_loadu_si128(reinterpret_cast<__m128i*>(node->key)));
+-      unsigned bitfield = _mm_movemask_epi8(cmp) & ((1 << node->count) - 1);
+-      if (bitfield)
+-        return &node->child[ctz(bitfield)];
++      for (unsigned i = 0; i < node->count; ++i) {
++        if (node->key[i] == flipSign(keyByte)) return &node->child[i];
++      }
+@@ -703,6 +702,5 @@ private:
+-      __m128i cmp = _mm_cmplt_epi8(
+-        _mm_set1_epi8(keyByteFlipped),
+-        _mm_loadu_si128(reinterpret_cast<__m128i*>(node->key)));
+-      uint16_t bitfield =
+-        _mm_movemask_epi8(cmp) & (0xFFFF >> (16 - node->count));
+-      unsigned pos = bitfield ? ctz(bitfield) : node->count;
++      unsigned pos = 0;
++      while (pos < node->count &&
++             static_cast<int8_t>(node->key[pos]) <= static_cast<int8_t>(keyByteFlipped)) {
++        ++pos;
++      }
+diff --git a/headers/bit_write.h b/headers/bit_write.h
+index ebd2e67..196b4d9 100644
+--- a/headers/bit_write.h
++++ b/headers/bit_write.h
+@@ -412,0 +413 @@ uint8_t* write_delta_default(uint32_t *in,uint8_t* out, uint8_t l, int numbers){
++#if 0  // Unused arbitrary-precision helpers are excluded from this portable benchmark.
+@@ -571,0 +573 @@ uint8_t *write_string_delta_string_mpz(std::vector<mpz_t *> in, uint8_t *out, ui
++#endif
+diff --git a/headers/common.h b/headers/common.h
+index aa37b62..134e33b 100644
+--- a/headers/common.h
++++ b/headers/common.h
+@@ -7,0 +8 @@
++#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+@@ -8,0 +10 @@
++#endif
+@@ -12,10 +14 @@
+-#include <boost/multiprecision/gmp.hpp>
+-#include <boost/multiprecision/cpp_int.hpp>
+-#include <boost/multiprecision/cpp_int/serialize.hpp>
+-#include <boost/archive/binary_iarchive.hpp>
+-#include <boost/archive/binary_oarchive.hpp>
+-#include <boost/iostreams/device/back_inserter.hpp>
+-#include <boost/iostreams/device/array.hpp>
+-#include <boost/iostreams/stream.hpp>
+-typedef boost::multiprecision::mpf_float long_float;
+-typedef boost::multiprecision::mpz_int long_int;
++// Boost GMP/archive headers are unused by this LeCo-var integer benchmark.
+@@ -34 +27 @@ typedef __int128_t int128_t;
+-#include <Eigen/Dense>
++// Eigen is only required by LeCo codecs outside this LeCo-var path.
+@@ -65 +58 @@
+-#include <snappy.h>
++// unused Snappy dependency
+diff --git a/headers/piecewise_cost_merge_integer_template_link.h b/headers/piecewise_cost_merge_integer_template_link.h
+index 7d88aec..ff86383 100644
+--- a/headers/piecewise_cost_merge_integer_template_link.h
++++ b/headers/piecewise_cost_merge_integer_template_link.h
+@@ -68,0 +69 @@ namespace Codecset {
++        bool materialize_residual_payload = true;
+@@ -278 +279 @@ namespace Codecset {
+-            if (delta_final_max_bit) {
++            if (delta_final_max_bit && materialize_residual_payload) {
+diff --git a/headers/string/leco_uint256.h b/headers/string/leco_uint256.h
+index 94ad358..eb44337 100644
+--- a/headers/string/leco_uint256.h
++++ b/headers/string/leco_uint256.h
+@@ -11,15 +11 @@ const __uint128_t leco_uint128_256(256);
+-namespace std
+-{
+-  template <>
+-  struct is_arithmetic<__uint128_t> : std::true_type
+-  {
+-  };
+-  template <>
+-  struct is_integral<__uint128_t> : std::true_type
+-  {
+-  };
+-  template <>
+-  struct is_unsigned<__uint128_t> : std::true_type
+-  {
+-  };
+-}
++// Modern libstdc++ already defines the __uint128_t type traits.

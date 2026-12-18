@@ -1,5 +1,26 @@
 # On Optimizing Pack Size for Bit-Packing
 
+## Current paper experiments
+
+Start with **[paper/README.md](paper/README.md)** for the experiments behind
+Figures 2, 3 and 10-17. It maps each figure to a runnable benchmark and its
+CSV outputs. The main comparison uses Fixed (8), Prune-Pow2, All and
+Prune-RMQ. The separate TsFile experiment uses Fixed (1024).
+
+Run the in-memory checks with synthetic data (Python 3.11 and JDK 11+):
+
+```sh
+python3 -B paper/suite.py smoke target/paper-smoke
+```
+
+## Earlier artifact
+
+The commands and figure numbers below describe the previous evaluation.
+Do not use the older CSVs or root-level plotting scripts as inputs for the current paper.
+
+<details>
+<summary>Previous setup, benchmarks and figure mapping</summary>
+
 Artifacts and Python tooling for the **pack-size optimization** experiments reported in the paper. 
 This repository is intended to make **figure reproduction** and **inspection of tabulated metrics** straightforward.
 
@@ -202,3 +223,5 @@ cd {basedir} && mvn test '-Dtest=FloatToInteger#FloatToIntLosslessTest'
 ```
 
 (`{basedir}` is the **`pack-size-for-icde27`** directory, as in **§3 Quick path**.)
+
+</details>

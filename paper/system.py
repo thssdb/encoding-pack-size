@@ -1,0 +1,103 @@
+"""Figure 17: separate synchronous writes and one-pass direct reads on Linux."""
+from argparse import ArgumentParser
+from pathlib import Path
+from statistics import mean
+import os
+import subprocess
+import sys
+
+from common import SYSTEM, check, inputs, means, read, write
+
+MODES = {"PackSize1024": "Fixed", "OptimalPackSize": "Prune-RMQ"}
+METRICS = {"encode": "Write Encode", "write_io": "Write IO", "write": "Write Time",
+           "read_io": "Read IO", "decode": "Read Decode", "read": "Read Time"}
+TEST = "SprintzPackSize8VsOptimal."
+
+
+def summarize(writes, reads, counts):
+    result = []
+    check(len(writes) == len(reads) == 20 * len(counts), "unexpected sample count")
+    for name, n in counts.items():
+        for mode, method in MODES.items():
+            a, b = [[r for r in batch if r["Dataset"] == name + ".bin" and r["Mode"] == mode]
+                    for batch in (writes, reads)]
+            check(len(a) == len(b) == 10, "expected 10 samples per method and phase")
+            size = int(a[0]["TsFile Size (bytes)"])
+            check(all(int(r["Points"]) == n and int(r["TsFile Size (bytes)"]) == size
+                      and int(r["Read Passes"]) == 1 for r in a + b), "stream or pass count changed")
+            for r in a + b:
+                for phase_name, cpu in (("Write", "Encode"), ("Read", "Decode")):
+                    check(int(r[phase_name + " Time (ns)"]) == int(r[phase_name + " IO (ns)"]) +
+                          int(r[f"{phase_name} {cpu} (ns)"]), "inconsistent phase times")
+            check(all(int(r["Storage Read (bytes)"]) == (size+511)//512*512
+                      and int(r["Write Time (ns)"]) == 0 for r in b), "direct I/O accounting")
+            stats = {}
+            for key, event in METRICS.items():
+                batch = a if event.startswith("Write") else b
+                stats[key + "_ns_per_point"] = mean(int(r[event+" (ns)"]) for r in batch) / n
+            result.append(dict(dataset=name, method=method, ratio=8*n/size, **stats))
+    return result
+
+
+def phase(binary, folder, out, cpu, direct):
+    out.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("TSFILE_", "GTEST_"))}
+    env.update(TSFILE_BENCHMARK_DATA_DIR=str(folder.resolve()), TSFILE_BENCHMARK_DATA_REPEAT="2",
+               TSFILE_BENCHMARK_WARMUP="0", TSFILE_BENCHMARK_MEASURE_REPEATS="5",
+               TSFILE_BENCHMARK_COLD_IO="1", TSFILE_WRITE_O_SYNC="1",
+               TSFILE_WRITE_FSYNC_CHUNK_KB="0", TSFILE_WRITE_FSYNC_CHUNK_BYTES="512",
+               TSFILE_READ_THRASH_MB="256", TSFILE_READ_IO_MATCH_WRITE_PCT="0",
+               TSFILE_READ_IO_MATCH_MAX_PASSES="1", TSFILE_SPRINTZ_ENCODE_SIMD="0",
+               TSFILE_SPRINTZ_DECODE_SIMD="1", TSFILE_BENCHMARK_FIXED_PACK_SIZE="1024",
+               TSFILE_BENCHMARK_MAX_PACK_SIZE="1024", TSFILE_BENCHMARK_PAGE_VALUES="1024")
+    for key in ("READ_EVICT_FILE_CACHE", "BENCHMARK_READ_ONLY", "READ_DIRECT_IO"):
+        env["TSFILE_" + key] = str(int(direct))
+    command = ["nice", "-n", "10", "taskset", "-c", str(cpu), binary.resolve()]
+    tests = "SprintzOptimalPackSizeTest.*:SprintzOptInt64CodecTest.*"
+    if direct:
+        tests += ":" + TEST + "FileCacheEvictionAndAccounting:" + TEST + "DirectReadAlignedAndTail"
+    subprocess.run(command + ["--gtest_filter=" + tests], check=True, env=env, cwd=out)
+    samples = []
+    for label in SYSTEM:
+        print(out.name, label, flush=True)
+        work = out / label
+        work.mkdir()
+        env.update(TSFILE_DATASET_NAMES=label + ".bin", TSFILE_BENCHMARK_OUTPUT_DIR=str(work.resolve()))
+        log = work / "run.log"
+        with log.open("x") as stream:
+            subprocess.run(command + ["--gtest_filter=" + TEST + "CsvBenchmarkFairOrder"], env=env,
+                           cwd=work, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        text = log.read_text()
+        check("repeat=2 io_block_bytes=512" in text, "protocol mismatch")
+        if direct:
+            for message in ("[cache] eviction=PASS resident_pages=0", "[direct-cache] resident_pages_after=0",
+                            "[storage-read]"):
+                check(text.count(message) == 20, "missing direct I/O checks: " + message)
+        else:
+            check("[selector] exhaustive_match=PASS page_values=1024" in text, "missing exhaustive check")
+        samples.extend(read(work / "raw_samples.csv"))
+    write(out / "samples.csv", samples)
+    return samples
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--cpu", type=int, required=True)
+    args = parser.parse_args()
+    check(sys.platform == "linux" and sys.byteorder == "little", "Linux little-endian host required")
+    check(args.cpu in os.sched_getaffinity(0), "CPU outside allowed set")
+    counts = {name: 2 * (file.stat().st_size // 8) for name, file in inputs(args.input, SYSTEM)}
+    check(max(counts.values()) < 2**31 - 1, "duplicated column exceeds benchmark range")
+    args.out.mkdir(parents=True, exist_ok=False)
+    writes = phase(args.binary, args.input, args.out / "write", args.cpu, False)
+    reads = phase(args.binary, args.input, args.out / "read", args.cpu, True)
+    rows = summarize(writes, reads, counts)
+    write(args.out / "per_sequence.csv", rows)
+    write(args.out / "means.csv", means(rows, ("method",), ["ratio", *(k+"_ns_per_point" for k in METRICS)]))
+
+
+if __name__ == "__main__":
+    main()

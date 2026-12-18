@@ -1,0 +1,6 @@
+__pycache__/
+*.class
+*.bin
+*.csv
+*.log
+*.tsfile

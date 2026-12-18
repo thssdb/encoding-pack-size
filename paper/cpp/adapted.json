@@ -1,0 +1,22 @@
+{
+  "LeCo": {
+    "headers/ALEX/alex.h": "bb2b3dba2c5f2f6c6f633733b85b8f1eac1f711ba07ef22fd8a55c3f0e5036e4",
+    "headers/ALEX/alex_base.h": "3071c68d3b4086fd70cb9eee38174d422c8ea1c3990d3dfa61ff0e7085a70175",
+    "headers/ALEX/alex_nodes.h": "f01126e350a731bb54839025b6350bf01a9705d538cd16f5baf3a969d3c34305",
+    "headers/art/art32.h": "36cb1120ffb2143249a6f4c40eed5686ef6670d70100f70ed67ec57b10c20163",
+    "headers/bit_write.h": "f80833afb1601b8682ec7f7052ff5b8470e91875c49e3e4e84854f94a8c6373a",
+    "headers/common.h": "b2451e71976400441d28599b0f8b549a2f71399ff5fcf2667701f09561f3082d",
+    "headers/piecewise_cost_merge_integer_template_link.h": "86b92b9ede63affba8caf4ce6098bc5f309f9c67fc60e565d1ceb38e7d49d083",
+    "headers/string/leco_uint256.h": "1b24b9e01ff344c7b4c99f21d6ef1d8daece5528eecdb4526d01bcb2239159d9"
+  },
+  "TsFile": {
+    "cpp/CMakeLists.txt": "cafb91764f8ec9cefb04f4504da635b63050743ac8ee1de655af706740a20611",
+    "cpp/src/encoding/bitpacking/int64_packer_n.h": "5007782fb3a8abc688c50c51267ae6b9448c61b4691d722f44a3e7e6821f390c",
+    "cpp/src/encoding/optimal/sprintz_optimal_pack_size.h": "0daad26caeac96b6f6baf5639471f792b6271c911f94fe7879e7a2d6c0cb57bb",
+    "cpp/src/encoding/sprintz_opt_int64_codec.h": "009203872f5d4a9ed22b19a200c0e724e324bb0c6adec60a74c3331bebf45374",
+    "cpp/test/encoding/sprintz_opt_int64_codec_test.cc": "66da38fb11346f59520a02fb6a76a6206d27d6aa3d237627d714bac0b9272166",
+    "cpp/test/encoding/sprintz_optimal_pack_size_test.cc": "0706ad0c6ed52061760886c9fa298d62ed167052e5cdab7c0c0ae4184f654292",
+    "cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc": "24b5b1ed43ea67f755ba83a3ba5dca7a20618d81beec02d772df9e4c0cd7a265",
+    "cpp/src/encoding/optimal/bp_prune_rmq.h": "782d8d3e87ff19a68eeea5213d661d75410b470f82058f71ecd798560ca5644f"
+  }
+}

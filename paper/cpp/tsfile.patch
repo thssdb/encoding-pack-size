@@ -1,0 +1,1244 @@
+diff --git a/cpp/CMakeLists.txt b/cpp/CMakeLists.txt
+index c85150d8..0c3e1592 100755
+--- a/cpp/CMakeLists.txt
++++ b/cpp/CMakeLists.txt
+@@ -82 +82 @@ elseif (CMAKE_BUILD_TYPE STREQUAL "Release")
+-    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O2")
++    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3")
+@@ -173 +172,0 @@ add_subdirectory(examples)
+-
+diff --git a/cpp/src/encoding/bitpacking/int64_packer_n.h b/cpp/src/encoding/bitpacking/int64_packer_n.h
+index 2dc81ab9..14526054 100644
+--- a/cpp/src/encoding/bitpacking/int64_packer_n.h
++++ b/cpp/src/encoding/bitpacking/int64_packer_n.h
+@@ -33 +33 @@ namespace bitpacking {
+-// Bit-packer that supports variable N (1..32). Ported from Java LongPacker.packNValues/unpackNValues.
++// Bit-packer supporting variable N, including extended packs up to 1024.
+@@ -1126 +1125,0 @@ class Int64PackerN {
+-
+diff --git a/cpp/src/encoding/optimal/sprintz_optimal_pack_size.h b/cpp/src/encoding/optimal/sprintz_optimal_pack_size.h
+index 12e35132..24d12a91 100644
+--- a/cpp/src/encoding/optimal/sprintz_optimal_pack_size.h
++++ b/cpp/src/encoding/optimal/sprintz_optimal_pack_size.h
+@@ -25,0 +26 @@
++#include "encoding/optimal/bp_prune_rmq.h"
+@@ -33,0 +35,4 @@ namespace optimal {
++inline int residual_width(uint64_t value) {
++    return value == 0 ? 0 : 64 - __builtin_clzll(value);
++}
++
+@@ -40 +45,3 @@ class SprintzOptimalPackSize {
+-                                      bool enable_simd = false) {
++                                      bool enable_simd = false,
++                                      int max_pack_size = 32,
++                                      int metadata_bits = 80) {
+@@ -44,3 +50,0 @@ class SprintzOptimalPackSize {
+-        if (n < 8) {
+-            return std::max(1, n);
+-        }
+@@ -57,61 +61 @@ class SprintzOptimalPackSize {
+-        // Compute per-value bitwidths; NEON best-effort on arm64.
+-        if (enable_simd) {
+-#if defined(__ARM_NEON)
+-            int i = 0;
+-            // clamp to >=1 so bitwidth>=1
+-            const uint64x2_t vone = vdupq_n_u64(1);
+-            for (; i + 1 < n; i += 2) {
+-                uint64x2_t v = vld1q_u64(reinterpret_cast<const uint64_t *>(values + i));
+-                // vmax(v,1) without relying on vmaxq_u64
+-                uint64x2_t mask = vcgtq_u64(v, vone);
+-                v = vbslq_u64(mask, v, vone);
+-                // clz: some toolchains don't expose vclzq_u64; use 32-bit lanes (values here are <= 2^64-1).
+-                uint32x4_t v32 = vreinterpretq_u32_u64(v);
+-                uint32x4_t clz32 = vclzq_u32(v32);
+-                // Each original 64-bit lane uses two 32-bit lanes.
+-                uint64_t lanes[2];
+-                uint32_t c32[4];
+-                vst1q_u32(c32, clz32);
+-                // Reconstruct clz64 for each lane:
+-                // If high32 != 0 => clz64 = clz(high32)
+-                // else clz64 = 32 + clz(low32)
+-                auto clz64_from_parts = [](uint32_t high32, uint32_t low32) -> uint64_t {
+-                    if (high32 != 0) {
+-                        return (uint64_t)__builtin_clz(high32);
+-                    }
+-                    return 32ULL + (uint64_t)__builtin_clz(low32);
+-                };
+-                // c32 holds clz of each 32-bit lane, but we need clz of the value parts.
+-                // Compute high/low words.
+-                uint64_t x0 = ((uint64_t)vgetq_lane_u32(v32, 1) << 32) | (uint64_t)vgetq_lane_u32(v32, 0);
+-                uint64_t x1 = ((uint64_t)vgetq_lane_u32(v32, 3) << 32) | (uint64_t)vgetq_lane_u32(v32, 2);
+-                uint32_t x0_hi = (uint32_t)(x0 >> 32), x0_lo = (uint32_t)(x0 & 0xffffffffu);
+-                uint32_t x1_hi = (uint32_t)(x1 >> 32), x1_lo = (uint32_t)(x1 & 0xffffffffu);
+-                lanes[0] = clz64_from_parts(x0_hi, x0_lo);
+-                lanes[1] = clz64_from_parts(x1_hi, x1_lo);
+-                (*bw)[i] = (int)(64 - lanes[0]);
+-                (*bw)[i + 1] = (int)(64 - lanes[1]);
+-            }
+-            for (; i < n; i++) {
+-                uint64_t v = (uint64_t)std::max<int64_t>(1, values[i]);
+-                (*bw)[i] = 64 - __builtin_clzll(v);
+-            }
+-#else
+-            for (int i = 0; i < n; i++) {
+-                uint64_t v = (uint64_t)std::max<int64_t>(1, values[i]);
+-                (*bw)[i] = 64 - __builtin_clzll(v);
+-            }
+-#endif
+-        } else {
+-            for (int i = 0; i < n; i++) {
+-                uint64_t v = (uint64_t)std::max<int64_t>(1, values[i]);
+-                (*bw)[i] = 64 - __builtin_clzll(v);
+-            }
+-        }
+-
+-        const int bits_per_block_overhead = 80;  // 1B packSize + 1B bitWidth + 8B preValue
+-
+-        int best_pack_size = 1;
+-        int max_pack_size = std::min(32, n);
+-        int64_t best_cost = INT64_MAX;
+-
++        int i = 0;
+@@ -119,3 +62,0 @@ class SprintzOptimalPackSize {
+-        // If SIMD enabled, also keep an 8-bit copy of bitwidths for fast vmax reductions.
+-        std::vector<uint8_t> bw8_local;
+-        const uint8_t *bw8 = nullptr;
+@@ -123,6 +64,9 @@ class SprintzOptimalPackSize {
+-            bw8_local.resize((size_t)n);
+-            for (int i = 0; i < n; i++) {
+-                int v = (*bw)[i];
+-                if (v < 1) v = 1;
+-                if (v > 255) v = 255;
+-                bw8_local[(size_t)i] = (uint8_t)v;
++            for (; i + 1 < n; i += 2) {
++                uint32x4_t words = vreinterpretq_u32_u64(vld1q_u64(
++                    reinterpret_cast<const uint64_t *>(values + i)));
++                uint32_t leading[4];
++                vst1q_u32(leading, vclzq_u32(words));
++                for (int lane = 0; lane < 2; ++lane) {
++                    const int high = leading[2 * lane + 1];
++                    (*bw)[i + lane] = high == 32 ? 32 - leading[2 * lane] : 64 - high;
++                }
+@@ -130 +73,0 @@ class SprintzOptimalPackSize {
+-            bw8 = bw8_local.data();
+@@ -132,31 +74,0 @@ class SprintzOptimalPackSize {
+-        auto max_u8_block = [](const uint8_t *p, int len) -> int {
+-            if (len <= 0) return 1;
+-            int i = 0;
+-            uint8x16_t vmax16 = vdupq_n_u8(1);
+-            for (; i + 15 < len; i += 16) {
+-                uint8x16_t v = vld1q_u8(p + i);
+-                vmax16 = vmaxq_u8(vmax16, v);
+-            }
+-            uint8_t m = vmaxvq_u8(vmax16);
+-            for (; i < len; i++) {
+-                if (p[i] > m) m = p[i];
+-            }
+-            return (int)m;
+-        };
+-#endif
+-
+-        for (int p = 1; p <= max_pack_size; p++) {
+-            int m = (n + p - 1) / p;
+-            int64_t cost = 0;
+-            for (int i = 0; i < m; i++) {
+-                int start = i * p;
+-                int end = std::min(start + p, n);
+-                int max_bw = 1;
+-#if defined(__ARM_NEON)
+-                if (enable_simd && bw8 != nullptr) {
+-                    max_bw = max_u8_block(bw8 + start, end - start);
+-                } else {
+-                    for (int j = start; j < end; j++) {
+-                        max_bw = std::max(max_bw, (*bw)[j]);
+-                    }
+-                }
+@@ -164,3 +76 @@ class SprintzOptimalPackSize {
+-                for (int j = start; j < end; j++) {
+-                    max_bw = std::max(max_bw, (*bw)[j]);
+-                }
++        (void)enable_simd;
+@@ -168,8 +78 @@ class SprintzOptimalPackSize {
+-                cost += (int64_t)(end - start) * (int64_t)max_bw;
+-            }
+-            cost += (int64_t)m * (int64_t)bits_per_block_overhead;
+-            if (cost < best_cost) {
+-                best_cost = cost;
+-                best_pack_size = p;
+-            }
+-        }
++        for (; i < n; ++i) (*bw)[i] = residual_width(static_cast<uint64_t>(values[i]));
+@@ -177 +80 @@ class SprintzOptimalPackSize {
+-        return best_pack_size;
++        return bp_prune_rmq(*bw, n, max_pack_size, metadata_bits);
+@@ -185 +87,0 @@ class SprintzOptimalPackSize {
+-
+diff --git a/cpp/src/encoding/sprintz_opt_int64_codec.h b/cpp/src/encoding/sprintz_opt_int64_codec.h
+index 1f25ce92..6e3adcb9 100644
+--- a/cpp/src/encoding/sprintz_opt_int64_codec.h
++++ b/cpp/src/encoding/sprintz_opt_int64_codec.h
+@@ -42,0 +43 @@
++#include "encoding/optimal/page_pack_search.h"
+@@ -48,2 +49,3 @@ namespace storage {
+-// - Stream starts with [0][1] marker for optimal mode.
+-// - Each block: [packSize:1B][bitWidth:1B][preValue:8B][packed residuals]
++// - V1 starts with [0][1] and uses a one-byte pack length (1..32).
++// - V2 starts with [0][2] and uses a two-byte pack length (1..1024).
++// - Each block: [packSize][bitWidth:1B][preValue:8B][packed residuals]
+@@ -65 +67,2 @@ class SprintzOptInt64Encoder final : public Encoder {
+-                                   bool enable_simd = false)
++                                   bool enable_simd = false,
++                                   int max_pack_size = 32, bool page_byte_search = false)
+@@ -67 +70,3 @@ class SprintzOptInt64Encoder final : public Encoder {
+-          fixed_pack_size_(std::max(1, std::min(32, fixed_pack_size))),
++          page_byte_search_(page_byte_search),
++          max_pack_size_(std::max(1, std::min(1024, max_pack_size))),
++          fixed_pack_size_(std::max(1, std::min(max_pack_size_, fixed_pack_size))),
+@@ -80,0 +86 @@ class SprintzOptInt64Encoder final : public Encoder {
++        delta_widths_.clear();
+@@ -118 +124 @@ class SprintzOptInt64Encoder final : public Encoder {
+-                common::SerializationUtil::write_ui8(0, out);
++                write_pack_length(0, out);
+@@ -148 +154,4 @@ class SprintzOptInt64Encoder final : public Encoder {
+-    int get_max_byte_size() override { return (int)(1 + (chunk_.size() + values_.size() + 2) * 8); }
++    int get_max_byte_size() override {
++        return static_cast<int>(std::min<size_t>(INT32_MAX,
++            2 + (chunk_.size() + values_.size() + 2) * 19));
++    }
+@@ -190,9 +199,25 @@ class SprintzOptInt64Encoder final : public Encoder {
+-        // originals: use chunk_ itself.
+-        residuals_.resize((size_t)(n - 1));
+-        fire_pred_.reset();
+-        int64_t pre = chunk_[0];
+-        for (int i = 1; i < n; i++) {
+-            int64_t pred = (predict_method_ == "delta") ? (chunk_[i] - pre)
+-                                                        : fire_predict(chunk_[i], pre);
+-            residuals_[i - 1] = zigzag(pred);
+-            pre = chunk_[i];
++        const bool delta = predict_method_ == "delta";
++        const int rlen = n - 1;
++        int pack_size = fixed_pack_size_;
++        if (delta) {
++            if (use_optimal_) {
++                // Selection needs widths, not a whole-column int64 residual copy.
++                delta_widths_.resize(rlen);
++                for (int i = 0; i < rlen; ++i) {
++                    uint64_t value = static_cast<uint64_t>(zigzag(delta_at(i)));
++                    delta_widths_[i] = optimal::residual_width(value);
++                }
++                const int overhead = max_pack_size_ > 32 ? 88 : 80;
++                pack_size = page_byte_search_
++                    ? optimal::page_pack_search(delta_widths_, overhead, false, true, max_pack_size_)
++                    : optimal::bp_prune_rmq(delta_widths_, rlen, max_pack_size_, overhead);
++            }
++        } else {
++            residuals_.resize(rlen);
++            fire_pred_.reset();
++            for (int i = 0; i < rlen; ++i)
++                residuals_[i] = zigzag(fire_predict(chunk_[i + 1], chunk_[i]));
++            if (use_optimal_)
++                pack_size = optimal::SprintzOptimalPackSize::find_optimal_pack_size(
++                    residuals_.data(), rlen, &bw_scratch_, enable_simd_, max_pack_size_,
++                    max_pack_size_ > 32 ? 88 : 80);
+@@ -199,0 +225 @@ class SprintzOptInt64Encoder final : public Encoder {
++        pack_size = std::max(1, std::min(max_pack_size_, pack_size));
+@@ -201,10 +226,0 @@ class SprintzOptInt64Encoder final : public Encoder {
+-        int pack_size = use_optimal_
+-                            ? optimal::SprintzOptimalPackSize::find_optimal_pack_size(
+-                                  residuals_.data(),
+-                                  (int)residuals_.size(),
+-                                  &bw_scratch_,
+-                                  enable_simd_)
+-                            : fixed_pack_size_;
+-        pack_size = std::max(1, std::min(32, pack_size));
+-
+-        const int rlen = (int)residuals_.size();
+@@ -223 +239,9 @@ class SprintzOptInt64Encoder final : public Encoder {
+-            if (enable_simd_) {
++            const int64_t* packed_values;
++            if (delta) {
++                for (int i = 0; i < actual_pack; ++i) {
++                    int64_t value = zigzag(delta_at(start + i));
++                    residual_scratch_[i] = value;
++                    maxv = std::max(maxv, static_cast<uint64_t>(value));
++                }
++                packed_values = residual_scratch_;
++            } else if (enable_simd_) {
+@@ -224,0 +249 @@ class SprintzOptInt64Encoder final : public Encoder {
++                packed_values = residuals_.data() + start;
+@@ -226,0 +252 @@ class SprintzOptInt64Encoder final : public Encoder {
++                packed_values = residuals_.data() + start;
+@@ -228,3 +254 @@ class SprintzOptInt64Encoder final : public Encoder {
+-            maxv = std::max<uint64_t>(1, maxv);
+-            int bit_width = 64 - __builtin_clzll(maxv);
+-            if (bit_width <= 0) bit_width = 1;
++            const int bit_width = optimal::residual_width(maxv);
+@@ -232,2 +256 @@ class SprintzOptInt64Encoder final : public Encoder {
+-                int bw = std::max(1, std::min(64, bit_width));
+-                bw_hist_[(size_t)bw]++;
++                bw_hist_[bit_width]++;
+@@ -238,3 +261,4 @@ class SprintzOptInt64Encoder final : public Encoder {
+-            packer_n_.set_width(bit_width);
+-            // packed bytes upper bound for n<=32 and width<=64: 256 bytes
+-            packer_n_.pack_n_values(residuals_.data(), start, actual_pack, packed_scratch_);
++            if (bit_width != 0) {
++                packer_n_.set_width(bit_width);
++                packer_n_.pack_n_values(packed_values, 0, actual_pack, packed_scratch_);
++            }
+@@ -242 +266 @@ class SprintzOptInt64Encoder final : public Encoder {
+-            common::SerializationUtil::write_ui8((uint8_t)actual_pack, out);
++            write_pack_length(actual_pack, out);
+@@ -245 +269 @@ class SprintzOptInt64Encoder final : public Encoder {
+-            out.write_buf(packed_scratch_, (uint32_t)packed_bytes);
++            if (packed_bytes) out.write_buf(packed_scratch_, (uint32_t)packed_bytes);
+@@ -258,2 +282,2 @@ class SprintzOptInt64Encoder final : public Encoder {
+-        v.reserve(64);
+-        for (int bw = 1; bw <= 64; bw++) {
++        v.reserve(65);
++        for (int bw = 0; bw <= 64; bw++) {
+@@ -281 +305 @@ class SprintzOptInt64Encoder final : public Encoder {
+-        common::SerializationUtil::write_ui8(1, out);
++        common::SerializationUtil::write_ui8(max_pack_size_ > 32 ? 2 : 1, out);
+@@ -284,0 +309,7 @@ class SprintzOptInt64Encoder final : public Encoder {
++    void write_pack_length(int length, common::ByteStream &out) const {
++        if (max_pack_size_ > 32)
++            common::SerializationUtil::write_ui16(static_cast<uint16_t>(length), out);
++        else
++            common::SerializationUtil::write_ui8(static_cast<uint8_t>(length), out);
++    }
++
+@@ -292 +323,9 @@ class SprintzOptInt64Encoder final : public Encoder {
+-    static int64_t zigzag(int64_t pred) { return (pred <= 0) ? (-2 * pred) : (2 * pred - 1); }
++    int64_t delta_at(int i) const {
++        return static_cast<int64_t>(static_cast<uint64_t>(chunk_[i + 1]) -
++                                    static_cast<uint64_t>(chunk_[i]));
++    }
++
++    static int64_t zigzag(int64_t pred) {
++        uint64_t value = static_cast<uint64_t>(pred);
++        return static_cast<int64_t>(pred <= 0 ? uint64_t(0) - 2 * value : 2 * value - 1);
++    }
+@@ -295,0 +335,2 @@ class SprintzOptInt64Encoder final : public Encoder {
++    bool page_byte_search_;
++    int max_pack_size_;
+@@ -305,0 +347 @@ class SprintzOptInt64Encoder final : public Encoder {
++    std::vector<uint8_t> delta_widths_;
+@@ -307 +349,2 @@ class SprintzOptInt64Encoder final : public Encoder {
+-    uint8_t packed_scratch_[256];
++    int64_t residual_scratch_[1024];
++    uint8_t packed_scratch_[8192];
+@@ -329,0 +373 @@ class SprintzOptInt64Decoder final : public Decoder {
++        extended_format_ = false;
+@@ -361,2 +405 @@ class SprintzOptInt64Decoder final : public Decoder {
+-            // Peek first two bytes: if [0][1] -> optimal mode, else rewind not supported in ByteStream,
+-            // so we require optimal mode in this codec.
++            // Both fixed and selected pack sizes use the same versioned format.
+@@ -368 +411,2 @@ class SprintzOptInt64Decoder final : public Decoder {
+-            optimal_mode_ = (b0 == 0 && b1 == 1);
++            optimal_mode_ = (b0 == 0 && (b1 == 1 || b1 == 2));
++            extended_format_ = b1 == 2;
+@@ -375,2 +419,9 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        uint8_t pack_size_u8 = 0;
+-        int ret = common::SerializationUtil::read_ui8(pack_size_u8, in);
++        uint16_t pack_size_u16 = 0;
++        int ret;
++        if (extended_format_) {
++            ret = common::SerializationUtil::read_ui16(pack_size_u16, in);
++        } else {
++            uint8_t length = 0;
++            ret = common::SerializationUtil::read_ui8(length, in);
++            pack_size_u16 = length;
++        }
+@@ -378 +429 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        int pack_size = (int)pack_size_u8;
++        int pack_size = pack_size_u16;
+@@ -407 +458 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        pack_size = std::min(pack_size, 32);
++        if (pack_size > (extended_format_ ? 1024 : 32)) return common::E_OUT_OF_RANGE;
+@@ -411,0 +463 @@ class SprintzOptInt64Decoder final : public Decoder {
++        if (bit_width > 64) return common::E_OUT_OF_RANGE;
+@@ -416 +468 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        if (packed_bytes > (int)sizeof(packed_scratch_) || pack_size > 32) {
++        if (packed_bytes > (int)sizeof(packed_scratch_)) {
+@@ -419,5 +471,10 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        uint32_t packed_read = 0;
+-        ret = in.read_buf(packed_scratch_, (uint32_t)packed_bytes, packed_read);
+-        if (ret != common::E_OK) return ret;
+-        if (packed_read != (uint32_t)packed_bytes) {
+-            return common::E_PARTIAL_READ;
++        if (bit_width == 0) {
++            // A nonempty pack with width zero has no payload, even at EOF.
++            std::fill_n(pack_residuals_, pack_size, int64_t(0));
++        } else {
++            uint32_t packed_read = 0;
++            ret = in.read_buf(packed_scratch_, (uint32_t)packed_bytes, packed_read);
++            if (ret != common::E_OK) return ret;
++            if (packed_read != (uint32_t)packed_bytes) return common::E_PARTIAL_READ;
++            unpacker_.set_width(bit_width);
++            unpacker_.unpack_n_values(packed_scratch_, 0, pack_size, pack_residuals_);
+@@ -426,5 +483,4 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        unpacker_.set_width(bit_width);
+-        unpacker_.unpack_n_values(packed_scratch_, 0, pack_size, pack_residuals_);
+-
+-        // reconstruct originals: recon[0]=pre, then zigzag inverse + predictor (match encoder).
+-        recon_vals_[0] = (int64_t)pre_u64;
++        const int offset = emit_pre_value_ ? 1 : 0;
++        current_.resize(static_cast<size_t>(pack_size + offset));
++        if (offset) current_[0] = static_cast<int64_t>(pre_u64);
++        int64_t previous = static_cast<int64_t>(pre_u64);
+@@ -435 +491,2 @@ class SprintzOptInt64Decoder final : public Decoder {
+-                recon_vals_[i + 1] = recon_vals_[i] + e;
++                previous = static_cast<int64_t>(static_cast<uint64_t>(previous) + static_cast<uint64_t>(e));
++                current_[i + offset] = previous;
+@@ -442 +499 @@ class SprintzOptInt64Decoder final : public Decoder {
+-                int64_t pred = fire_pred_.predict(recon_vals_[i]);
++                int64_t pred = fire_pred_.predict(previous);
+@@ -444,2 +501,3 @@ class SprintzOptInt64Decoder final : public Decoder {
+-                recon_vals_[i + 1] = v;
+-                fire_pred_.train(recon_vals_[i], v, e);
++                current_[i + offset] = v;
++                fire_pred_.train(previous, v, e);
++                previous = v;
+@@ -449,10 +507 @@ class SprintzOptInt64Decoder final : public Decoder {
+-        if (emit_pre_value_) {
+-            current_.resize((size_t)pack_size + 1);
+-            std::memcpy(current_.data(), recon_vals_,
+-                        sizeof(int64_t) * (size_t)(pack_size + 1));
+-            emit_pre_value_ = false;
+-        } else {
+-            current_.resize((size_t)pack_size);
+-            std::memcpy(current_.data(), recon_vals_ + 1,
+-                        sizeof(int64_t) * (size_t)pack_size);
+-        }
++        emit_pre_value_ = false;
+@@ -468,3 +517,2 @@ class SprintzOptInt64Decoder final : public Decoder {
+-    uint8_t packed_scratch_[256];
+-    int64_t pack_residuals_[32];
+-    int64_t recon_vals_[33];
++    uint8_t packed_scratch_[8192];
++    int64_t pack_residuals_[1024];
+@@ -473,0 +522 @@ class SprintzOptInt64Decoder final : public Decoder {
++    bool extended_format_;
+@@ -482 +530,0 @@ class SprintzOptInt64Decoder final : public Decoder {
+-
+diff --git a/cpp/test/encoding/sprintz_opt_int64_codec_test.cc b/cpp/test/encoding/sprintz_opt_int64_codec_test.cc
+index b9afbd1a..9855ecf3 100644
+--- a/cpp/test/encoding/sprintz_opt_int64_codec_test.cc
++++ b/cpp/test/encoding/sprintz_opt_int64_codec_test.cc
+@@ -32,0 +33,23 @@ namespace {
++TEST(SprintzOptInt64CodecTest, PageByteCostAndReset) {
++    std::vector<uint8_t> widths{1,1,1,1,1,19,1,1};
++    ASSERT_EQ(5, storage::optimal::page_pack_search(widths, 88, false, false));
++    ASSERT_EQ(8, storage::optimal::page_pack_search(widths, 88, false, true));
++    common::ByteStream stream(1024, common::MOD_ENCODER_OBJ);
++    SprintzOptInt64Encoder enc(true, 1024, "delta", 512, false, 1024, true);
++    for (int n : {1024, 9, 1}) {
++        for (int i = 0; i < n; ++i)
++            ASSERT_EQ(enc.encode(static_cast<int64_t>(n == 9 ? i : n), stream), common::E_OK);
++        ASSERT_EQ(enc.flush(stream), common::E_OK);
++    }
++    SprintzOptInt64Decoder dec("delta", false);
++    for (int n : {1024, 9, 1}) {
++        dec.reset();
++        for (int i = 0; i < n; ++i) {
++            int64_t v;
++            ASSERT_EQ(dec.read_int64(v, stream), common::E_OK);
++            ASSERT_EQ(v, n == 9 ? i : n);
++        }
++    }
++    ASSERT_FALSE(dec.has_remaining(stream));
++}
++
+@@ -47,0 +71 @@ TEST(SprintzOptInt64CodecTest, RoundTripFixedPackSize8) {
++#if defined(__ARM_NEON)
+@@ -48,0 +73,3 @@ TEST(SprintzOptInt64CodecTest, RoundTripFixedPackSize8) {
++#else
++    ASSERT_FALSE(SprintzOptInt64Encoder::kNeonEnabled);
++#endif
+@@ -121 +148,67 @@ TEST(SprintzOptInt64CodecTest, RoundTripOptimalPackSize) {
+-}  // namespace
++TEST(SprintzOptInt64CodecTest, ExtendedRoundTripsAndHeaderAccounting) {
++    for (int n : {1, 2, 31, 32, 33, 1024, 1025, 1026, 2049, 3074}) {
++        for (bool selected : {false, true}) {
++            auto data = gen_data(n);
++            common::ByteStream stream(1024, common::MOD_ENCODER_OBJ);
++            SprintzOptInt64Encoder enc(selected, 1024, "delta", 1024, false, 1024);
++            for (auto v : data) ASSERT_EQ(enc.encode(v, stream), common::E_OK);
++            ASSERT_EQ(enc.flush(stream), common::E_OK);
++            char *buf = common::get_bytes_from_bytestream(stream);
++            ASSERT_EQ(static_cast<uint8_t>(buf[0]), 0);
++            ASSERT_EQ(static_cast<uint8_t>(buf[1]), 2);
++            common::ByteStream wire(1024, common::MOD_DECODER_OBJ);
++            wire.write_buf(reinterpret_cast<uint8_t *>(buf + 2), stream.total_size() - 2);
++            uint64_t bytes = 2;
++            int residuals = 0;
++            while (wire.has_remaining()) {
++                uint16_t length;
++                uint8_t width;
++                uint64_t pre;
++                ASSERT_EQ(common::SerializationUtil::read_ui16(length, wire), common::E_OK);
++                ASSERT_EQ(common::SerializationUtil::read_ui8(width, wire), common::E_OK);
++                ASSERT_EQ(common::SerializationUtil::read_ui64(pre, wire), common::E_OK);
++                ASSERT_LE(length, 1024);
++                if (!selected && n > 1) ASSERT_EQ(length, std::min(1024, n - 1 - residuals));
++                unsigned payload = (length * width + 7) / 8;
++                std::vector<char> packed(payload);
++                uint32_t got = 0;
++                if (payload) ASSERT_EQ(wire.read_buf(packed.data(), payload, got), common::E_OK);
++                ASSERT_EQ(got, payload);
++                residuals += length;
++                bytes += 11 + payload;
++            }
++            ASSERT_EQ(residuals, n - 1);
++            ASSERT_EQ(bytes, stream.total_size());
++            common::ByteStream in(1024, common::MOD_DECODER_OBJ);
++            in.write_buf(reinterpret_cast<uint8_t *>(buf), stream.total_size());
++            SprintzOptInt64Decoder dec("delta");
++            for (auto expected : data) {
++                int64_t value;
++                ASSERT_EQ(dec.read_int64(value, in), common::E_OK);
++                ASSERT_EQ(value, expected);
++            }
++            ASSERT_FALSE(dec.has_remaining(in));
++            free(buf);
++        }
++    }
++}
++
++TEST(SprintzOptInt64CodecTest, ExtendedPackerEveryWidthAndTail) {
++    std::mt19937_64 rng(31);
++    for (bool simd : {false, true}) {
++        for (int width = 1; width <= 64; ++width) {
++            storage::bitpacking::Int64PackerN packer(width, simd);
++            uint64_t mask = width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
++            for (int n : {1, 7, 32, 33, 255, 1023, 1024}) {
++                std::vector<int64_t> input(n), output(n);
++                for (auto &v : input) v = static_cast<int64_t>(rng() & mask);
++                std::vector<uint8_t> payload((n * width + 7) / 8 + 32, 0xa5);
++                packer.pack_n_values(input.data(), 0, n, payload.data());
++                packer.unpack_n_values(payload.data(), 0, n, output.data());
++                ASSERT_EQ(input, output) << "n=" << n << " width=" << width;
++                for (size_t i = (n * width + 7) / 8; i < payload.size(); ++i)
++                    ASSERT_EQ(payload[i], 0xa5);
++            }
++        }
++    }
++}
+@@ -122,0 +216,80 @@ TEST(SprintzOptInt64CodecTest, RoundTripOptimalPackSize) {
++TEST(SprintzOptInt64CodecTest, ZeroWidthHeadersAndMixedTail) {
++    for (bool selected : {false, true}) {
++        for (bool mixed : {false, true}) {
++            std::vector<int64_t> values(2053, -13);
++            if (mixed) values[1026] = 42;
++            common::ByteStream stream(1024, common::MOD_ENCODER_OBJ);
++            SprintzOptInt64Encoder enc(selected, 1024, "delta", 1024, false, 1024);
++            for (auto x : values) ASSERT_EQ(enc.encode(x, stream), common::E_OK);
++            ASSERT_EQ(enc.flush(stream), common::E_OK);
++            if (!mixed) ASSERT_EQ(stream.total_size(), 2 + 3 * 11);
++            SprintzOptInt64Decoder decoder("delta");
++            for (auto x : values) {
++                int64_t y;
++                ASSERT_EQ(decoder.read_int64(y, stream), common::E_OK);
++                ASSERT_EQ(x, y);
++            }
++            ASSERT_FALSE(decoder.has_remaining(stream));
++        }
++    }
++}
++
++TEST(SprintzOptInt64CodecTest, BufferedDeltaMatchesExplicitPacks) {
++    for (int n : {33, 1026, 4097, 8193}) {
++        auto data = gen_data(n);
++        std::vector<int64_t> residuals(n - 1);
++        for (int i = 0; i + 1 < n; ++i) {
++            int64_t delta = data[i + 1] - data[i];
++            residuals[i] = delta <= 0 ? -2 * delta : 2 * delta - 1;
++        }
++        for (bool selected : {false, true}) {
++            int s = selected ? storage::optimal::SprintzOptimalPackSize::find_optimal_pack_size(
++                residuals.data(), n - 1, nullptr, false, 1024, 88) : 1024;
++            common::ByteStream expected(1024, common::MOD_ENCODER_OBJ);
++            common::SerializationUtil::write_ui8(0, expected);
++            common::SerializationUtil::write_ui8(2, expected);
++            for (int start = 0; start < n - 1; start += s) {
++                int length = std::min(s, n - 1 - start);
++                uint64_t maximum = 0;
++                for (int i = start; i < start + length; ++i)
++                    maximum = std::max(maximum, static_cast<uint64_t>(residuals[i]));
++                int width = maximum ? 64 - __builtin_clzll(maximum) : 0;
++                uint8_t packed[8192];
++                storage::bitpacking::Int64PackerN packer(width, false);
++                if (width) packer.pack_n_values(residuals.data(), start, length, packed);
++                common::SerializationUtil::write_ui16(length, expected);
++                common::SerializationUtil::write_ui8(width, expected);
++                common::SerializationUtil::write_ui64(data[start], expected);
++                if (width) expected.write_buf(packed, (length * width + 7) / 8);
++            }
++            common::ByteStream actual(1024, common::MOD_ENCODER_OBJ);
++            SprintzOptInt64Encoder encoder(selected, 1024, "delta", 1024, false, 1024);
++            for (auto value : data) ASSERT_EQ(encoder.encode(value, actual), common::E_OK);
++            ASSERT_EQ(encoder.flush(actual), common::E_OK);
++            ASSERT_EQ(actual.total_size(), expected.total_size());
++            char* left = common::get_bytes_from_bytestream(expected);
++            char* right = common::get_bytes_from_bytestream(actual);
++            ASSERT_EQ(std::memcmp(left, right, actual.total_size()), 0);
++            free(left);
++            free(right);
++        }
++    }
++}
++
++TEST(SprintzOptInt64CodecTest, RejectInvalidExtendedLengthAndWidth) {
++    for (int length : {1, 1024, 1025, 65535}) {
++        for (int width : {0, 1, 64, 65, 255}) {
++            if (length <= 1024 && width <= 64) continue;
++            common::ByteStream stream(1024, common::MOD_ENCODER_OBJ);
++            common::SerializationUtil::write_ui8(0, stream);
++            common::SerializationUtil::write_ui8(2, stream);
++            common::SerializationUtil::write_ui16(length, stream);
++            common::SerializationUtil::write_ui8(width, stream);
++            SprintzOptInt64Decoder dec("delta");
++            int64_t value;
++            ASSERT_EQ(dec.read_int64(value, stream), common::E_OUT_OF_RANGE);
++        }
++    }
++}
++
++}  // namespace
+diff --git a/cpp/test/encoding/sprintz_optimal_pack_size_test.cc b/cpp/test/encoding/sprintz_optimal_pack_size_test.cc
+index 21dee85c..e505c4c2 100644
+--- a/cpp/test/encoding/sprintz_optimal_pack_size_test.cc
++++ b/cpp/test/encoding/sprintz_optimal_pack_size_test.cc
+@@ -24,0 +25 @@
++#include <random>
+@@ -32,2 +33 @@ namespace {
+-static int64_t cost_for_pack_size(const std::vector<int64_t> &vals, int p) {
+-    const int bits_overhead = 80;
++static int64_t cost_for_pack_size(const std::vector<int64_t> &vals, int p, int bits_overhead = 80) {
+@@ -40 +40 @@ static int64_t cost_for_pack_size(const std::vector<int64_t> &vals, int p) {
+-        int max_bw = 1;
++        int max_bw = 0;
+@@ -42,2 +42,2 @@ static int64_t cost_for_pack_size(const std::vector<int64_t> &vals, int p) {
+-            uint64_t v = (uint64_t)std::max<int64_t>(1, vals[j]);
+-            int bw = 64 - __builtin_clzll(v);
++            uint64_t v = static_cast<uint64_t>(vals[j]);
++            int bw = v ? 64 - __builtin_clzll(v) : 0;
+@@ -79 +79,19 @@ TEST(SprintzOptimalPackSizeTest, MatchesBruteforceOnSmallInputs) {
+-}  // namespace
++TEST(SprintzOptimalPackSizeTest, CurrentBoundsMatchExhaustiveIncludingTies) {
++    std::mt19937_64 rng(20260930);
++    for (int trial = 0; trial < 12000; ++trial) {
++        int n = 1 + rng() % 2048;
++        std::vector<int64_t> values(n);
++        for (int i = 0; i < n; ++i) {
++            int width = trial % 4 == 0 ? 1 : trial % 4 == 1 ? (i % 2 ? 48 : 1) : 1 + rng() % 60;
++            values[i] = trial % 7 == 0 ? 0 : (int64_t(1) << (width - 1));
++        }
++        int expected = 1;
++        int64_t best = INT64_MAX;
++        for (int s = 1; s <= std::min(n, 32); ++s) {
++            int64_t cost = cost_for_pack_size(values, s);
++            if (cost < best) { best = cost; expected = s; }
++        }
++        int actual = SprintzOptimalPackSize::find_optimal_pack_size(values.data(), n);
++        ASSERT_EQ(actual, expected) << "trial=" << trial << " n=" << n;
++    }
++}
+@@ -80,0 +99,51 @@ TEST(SprintzOptimalPackSizeTest, MatchesBruteforceOnSmallInputs) {
++TEST(SprintzOptimalPackSizeTest, Extended1024MatchesDirectExhaustiveIncludingTies) {
++    std::mt19937_64 rng(20261001);
++    for (int trial = 0; trial < 512; ++trial) {
++        int n = trial < 8 ? (1 << trial) : 1024 + rng() % 2049;
++        std::vector<int64_t> values(n);
++        for (int i = 0; i < n; ++i) {
++            int width = trial % 4 == 0 ? 1 : trial % 4 == 1 ? (i % 2 ? 64 : 1) : 1 + rng() % 64;
++            values[i] = trial % 7 == 0 ? 0 : static_cast<int64_t>(uint64_t(1) << (width - 1));
++        }
++        int expected = 1;
++        int64_t best = INT64_MAX;
++        for (int s = 1; s <= std::min(n, 1024); ++s) {
++            int64_t cost = cost_for_pack_size(values, s, 88);
++            if (cost < best) { best = cost; expected = s; }
++        }
++        int actual = SprintzOptimalPackSize::find_optimal_pack_size(values.data(), n, nullptr, false, 1024, 88);
++        ASSERT_EQ(actual, expected) << "trial=" << trial << " n=" << n;
++    }
++}
++
++TEST(SprintzOptimalPackSizeTest, ExactSummaryPathsMatchDirectExhaustive) {
++    std::mt19937_64 rng(20261002);
++    for (int trial = 0; trial < 128; ++trial) {
++        int n = trial == 0 ? 4097 : 1025 + rng() % 7169;
++        std::vector<int> widths(n);
++        int width = 1;
++        for (int i = 0; i < n; ++i) {
++            if (trial % 4 == 0) width = 1;
++            if (trial % 4 == 1) width = (i % 1103 < 1071) ? 0 : 64;
++            if (trial % 4 == 2) width = rng() % 5 ? 1 : 2;
++            if (trial % 4 == 3 && (i == 0 || rng() % 2000 == 0)) width = 1 + rng() % 64;
++            widths[i] = width;
++        }
++        int expected = 1;
++        int64_t minimum = INT64_MAX;
++        for (int s = 1; s <= 1024; ++s) {
++            int64_t cost = ((n + s - 1) / s) * int64_t(88);
++            for (int l = 0; l < n; l += s) {
++                int end = std::min(n, l + s), maximum = 0;
++                for (int i = l; i < end; ++i) maximum = std::max(maximum, widths[i]);
++                cost += int64_t(end - l) * maximum;
++            }
++            if (cost < minimum) { minimum = cost; expected = s; }
++        }
++        ASSERT_EQ(storage::optimal::bp_prune_rmq(widths, n, 1024, 88), expected) << trial;
++        std::vector<uint8_t> compact(widths.begin(), widths.end());
++        ASSERT_EQ(storage::optimal::bp_prune_rmq(compact, n, 1024, 88), expected) << trial;
++    }
++}
++
++}  // namespace
+diff --git a/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc b/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc
+index a1199a6e..40789f25 100644
+--- a/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc
++++ b/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc
+@@ -23,0 +24,2 @@
++#include <cerrno>
++#include <cstring>
+@@ -34,0 +37,3 @@
++#ifdef __linux__
++#include <sys/mman.h>
++#endif
+@@ -36,0 +42 @@
++#include <stdexcept>
+@@ -45,0 +52,4 @@ namespace {
++struct WriteStages {
++    int64_t open_ns = 0, write_ns = 0, sync_ns = 0, close_ns = 0;
++};
++
+@@ -54,0 +65,3 @@ struct Result {
++    int64_t read_passes;
++    WriteStages stages;
++    int64_t storage_read_bytes;
+@@ -84,0 +98,11 @@ static std::vector<int64_t> read_and_scale_csv_as_int64(const std::string &csv_p
++    if (ends_with(csv_path, ".bin")) {
++        std::ifstream binary(csv_path, std::ios::binary | std::ios::ate);
++        if (!binary) throw std::runtime_error("Cannot open integer binary input");
++        auto bytes = binary.tellg();
++        if (bytes < 0 || static_cast<int64_t>(bytes) % 8) throw std::runtime_error("Truncated integer binary input");
++        std::vector<int64_t> out(static_cast<size_t>(bytes) / 8);
++        binary.seekg(0);
++        binary.read(reinterpret_cast<char *>(out.data()), bytes);
++        if (!binary) throw std::runtime_error("Incomplete integer binary read");
++        return out;  // Frozen inputs and benchmark hosts are little-endian int64.
++    }
+@@ -143,0 +168,38 @@ static int getenv_int_default(const char *key, int default_val) {
++static int max_pack_size() {
++    return std::max(1, std::min(1024, getenv_int_default("TSFILE_BENCHMARK_MAX_PACK_SIZE", 32)));
++}
++
++static size_t page_capacity() {
++    static const int size = getenv_int_default("TSFILE_BENCHMARK_PAGE_VALUES", 0);
++    return size ? static_cast<size_t>(size) : static_cast<size_t>(INT32_MAX);
++}
++
++static bool paged() { return page_capacity() != INT32_MAX; }
++
++static void encode_pages(SprintzOptInt64Encoder& encoder, const std::vector<int64_t>& data,
++                         common::ByteStream& out) {
++    for (size_t start = 0; start < data.size(); start += page_capacity()) {
++        size_t end = std::min(data.size(), start + page_capacity());
++        for (size_t i = start; i < end; ++i) EXPECT_EQ(encoder.encode(data[i], out), common::E_OK);
++        EXPECT_EQ(encoder.flush(out), common::E_OK);
++    }
++}
++
++static void decode_pages(SprintzOptInt64Decoder& decoder, size_t count, common::ByteStream& in,
++                         std::vector<int64_t>& values) {
++    for (size_t start = 0; start < count; start += page_capacity()) {
++        decoder.reset();
++        size_t end = std::min(count, start + page_capacity());
++        for (size_t i = start; i < end; ++i) {
++            int64_t v;
++            ASSERT_EQ(decoder.read_int64(v, in), common::E_OK);
++            values.push_back(v);
++        }
++    }
++    ASSERT_FALSE(decoder.has_remaining(in));
++}
++
++static int fixed_pack_size() {
++    return std::max(1, std::min(max_pack_size(), getenv_int_default("TSFILE_BENCHMARK_FIXED_PACK_SIZE", 8)));
++}
++
+@@ -176,0 +239,4 @@ static size_t write_fsync_chunk_bytes() {
++    if (std::getenv("TSFILE_WRITE_FSYNC_CHUNK_BYTES")) {
++        int bytes = getenv_int_default("TSFILE_WRITE_FSYNC_CHUNK_BYTES", 0);
++        return bytes > 0 ? static_cast<size_t>(bytes) : static_cast<size_t>(0);
++    }
+@@ -190,0 +257,54 @@ static int read_thrash_megabytes() {
++static bool evict_read_cache_enabled() {
++    return getenv_int_default("TSFILE_READ_EVICT_FILE_CACHE", 0) != 0;
++}
++
++static int64_t process_storage_read_bytes() {
++#ifdef __linux__
++    std::ifstream input("/proc/self/io");
++    std::string key;
++    int64_t value;
++    while (input >> key >> value) {
++        if (key == "read_bytes:") return value;
++    }
++#endif
++    throw std::runtime_error("Storage-read accounting unavailable");
++}
++
++static bool evict_and_verify_file_cache(const std::string &path, bool evict = true) {
++#ifdef __linux__
++    int fd = ::open(path.c_str(), O_RDONLY);
++    if (fd < 0) return false;
++    struct stat info;
++    if (fstat(fd, &info) != 0 || info.st_size <= 0 ||
++        (evict && posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) != 0)) {
++        ::close(fd);
++        return false;
++    }
++    size_t size = static_cast<size_t>(info.st_size);
++    long page_size = sysconf(_SC_PAGESIZE);
++    if (page_size <= 0) {
++        ::close(fd);
++        return false;
++    }
++    // PROT_NONE mapping and mincore inspect residency without reading file data.
++    void *mapping = mmap(nullptr, size, PROT_NONE, MAP_SHARED, fd, 0);
++    if (mapping == MAP_FAILED) {
++        ::close(fd);
++        return false;
++    }
++    std::vector<unsigned char> resident((size + page_size - 1) / page_size);
++    int result = mincore(mapping, size, resident.data());
++    size_t cached = std::count_if(resident.begin(), resident.end(),
++                                 [](unsigned char value) { return value & 1; });
++    munmap(mapping, size);
++    ::close(fd);
++    if (result != 0 || cached != 0) return false;
++    std::cout << (evict ? "[cache] eviction=PASS resident_pages=0 total_pages=" :
++                          "[direct-cache] resident_pages_after=0 total_pages=")
++              << resident.size() << "\n";
++    return true;
++#else
++    return false;
++#endif
++}
++
+@@ -288 +408,6 @@ static std::vector<int64_t> repeat_dataset(const std::vector<int64_t> &in, int r
+-static bool write_whole_file(const std::string &path, const char *buf, size_t nbytes) {
++static bool write_whole_file(const std::string &path, const char *buf, size_t nbytes,
++                             WriteStages &stages) {
++    using Clock = std::chrono::steady_clock;
++    auto elapsed = [](Clock::time_point start) {
++        return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
++    };
+@@ -292,0 +418 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++    auto start = Clock::now();
+@@ -293,0 +420 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++    stages.open_ns += elapsed(start);
+@@ -301,0 +429 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++            start = Clock::now();
+@@ -302,0 +431 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++            stages.write_ns += elapsed(start);
+@@ -313,0 +443 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++                start = Clock::now();
+@@ -314,0 +445 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++                stages.write_ns += elapsed(start);
+@@ -322 +453,4 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
+-            if (benchmark_cold_io_enabled() && !sync_fd_heavy(fd)) {
++            start = Clock::now();
++            bool synced = sync_fd_heavy(fd);
++            stages.sync_ns += elapsed(start);
++            if (!synced) {
+@@ -330 +464,4 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
+-    if (!sync_fd_heavy(fd)) {
++    start = Clock::now();
++    bool synced = sync_fd_heavy(fd);
++    stages.sync_ns += elapsed(start);
++    if (!synced) {
+@@ -335,0 +473 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++        start = Clock::now();
+@@ -336,0 +475 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
++        stages.sync_ns += elapsed(start);
+@@ -339,2 +478,4 @@ static bool write_whole_file(const std::string &path, const char *buf, size_t nb
+-    ::close(fd);
+-    return true;
++    start = Clock::now();
++    int closed = ::close(fd);
++    stages.close_ns += elapsed(start);
++    return closed == 0;
+@@ -353 +494,37 @@ static void ensure_dir(const std::string &path) {
+-static bool read_whole_file(const std::string &path, std::vector<char> &out) {
++static bool read_direct_file(const std::string &path, std::vector<char> &out, size_t chunk) {
++#ifdef __linux__
++    if (chunk == 0 || chunk % 512 != 0) return false;
++    int fd = ::open(path.c_str(), O_RDONLY | O_DIRECT);
++    if (fd < 0) return false;
++    struct stat info;
++    void *buffer = nullptr;
++    if (fstat(fd, &info) != 0 || info.st_size < 0 ||
++        posix_memalign(&buffer, 4096, chunk) != 0) {
++        ::close(fd);
++        return false;
++    }
++    const size_t size = static_cast<size_t>(info.st_size);
++    out.resize(size);
++    bool success = true;
++    // Aligned requests include the final sector. Only returned file bytes are copied.
++    for (size_t offset = 0; offset < size;) {
++        ssize_t count;
++        do {
++            count = pread(fd, buffer, chunk, static_cast<off_t>(offset));
++        } while (count < 0 && errno == EINTR);
++        if (count != static_cast<ssize_t>(std::min(chunk, size - offset))) {
++            success = false;
++            break;
++        }
++        std::memcpy(out.data() + offset, buffer, count);
++        offset += count;
++    }
++    free(buffer);
++    return ::close(fd) == 0 && success;
++#else
++    return false;
++#endif
++}
++
++static bool read_whole_file(const std::string &path, std::vector<char> &out, bool direct = false) {
++    if (direct) return read_direct_file(path, out, read_chunk_bytes());
+@@ -401 +578 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-    const std::string mode = optimal_mode ? "OptimalPackSize" : "PackSize8";
++    const std::string mode = optimal_mode ? "OptimalPackSize" : "PackSize" + std::to_string(fixed_pack_size());
+@@ -405 +582 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-                              /*fixed_pack_size=*/8,
++                              fixed_pack_size(),
+@@ -408 +585 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-                              /*enable_simd=*/sprintz_encode_simd_enabled());
++                              sprintz_encode_simd_enabled(), max_pack_size(), paged());
+@@ -411,4 +588 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-    for (auto v : data) {
+-        enc.encode(v, out);
+-    }
+-    enc.flush(out);
++    encode_pages(enc, data, out);
+@@ -428 +602 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-                           (optimal_mode ? "_optimal_" : "_pack8_") +
++                           "_" + mode + "_" +
+@@ -432 +606,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-    bool w_ok = write_whole_file(out_path, encoded_buf, encoded_size);
++    WriteStages stages;
++    bool w_ok = write_whole_file(out_path, encoded_buf, encoded_size, stages);
+@@ -439,0 +615,3 @@ static Result run_once_one_dataset(const std::string &dataset_name,
++    if (evict_read_cache_enabled()) {
++        EXPECT_TRUE(evict_and_verify_file_cache(out_path));
++    }
+@@ -467,6 +645 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-    for (size_t i = 0; i < data.size(); i++) {
+-        int64_t v;
+-        int ret = dec.read_int64(v, in_stream);
+-        EXPECT_EQ(ret, common::E_OK);
+-        decoded.push_back(v);
+-    }
++    decode_pages(dec, data.size(), in_stream, decoded);
+@@ -492 +665,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-                  read_decode_ns};
++                  read_decode_ns,
++                  read_pass, stages, 0};
+@@ -494,0 +669,134 @@ static Result run_once_one_dataset(const std::string &dataset_name,
++struct PreparedReadStream {
++    std::string mode;
++    std::string path;
++    uint32_t encoded_size;
++};
++
++static PreparedReadStream prepare_read_stream(const std::string &name,
++                                             const std::vector<int64_t> &data,
++                                             bool optimal,
++                                             const std::string &directory) {
++    const std::string mode = optimal ? "OptimalPackSize" :
++        "PackSize" + std::to_string(fixed_pack_size());
++    common::ByteStream stream(1024, common::MOD_ENCODER_OBJ);
++    SprintzOptInt64Encoder encoder(optimal, fixed_pack_size(), "delta", 512,
++                                  sprintz_encode_simd_enabled(), max_pack_size(), paged());
++    encode_pages(encoder, data, stream);
++    const uint32_t size = stream.total_size();
++    char *buffer = common::get_bytes_from_bytestream(stream);
++    EXPECT_NE(buffer, nullptr);
++    const std::string path = directory + "/" + name + "_" + mode + "_read_only.tsfile.bin";
++    WriteStages ignored;
++    EXPECT_TRUE(write_whole_file(path, buffer, size, ignored));
++    free(buffer);
++    return PreparedReadStream{mode, path, size};
++}
++
++static Result run_once_prepared_read(const std::string &name,
++                                    const std::vector<int64_t> &data,
++                                    const PreparedReadStream &prepared,
++                                    const std::string &directory) {
++    read_thrash_file_untimed(directory, read_thrash_megabytes());
++    const bool cold = evict_read_cache_enabled();
++    const bool direct = getenv_int_default("TSFILE_READ_DIRECT_IO", 0) != 0;
++    if (direct && !cold) throw std::runtime_error("Direct-I/O benchmark requires cache and storage checks");
++    if (cold && !evict_and_verify_file_cache(prepared.path)) {
++        throw std::runtime_error("Target file still cached before timed read");
++    }
++    std::vector<char> bytes;
++    const int64_t storage_before = cold ? process_storage_read_bytes() : 0;
++    const auto io_start = std::chrono::high_resolution_clock::now();
++    bool read_ok = read_whole_file(prepared.path, bytes, direct);
++    const auto io_end = std::chrono::high_resolution_clock::now();
++    const int64_t storage_bytes = cold ? process_storage_read_bytes() - storage_before : 0;
++    EXPECT_TRUE(read_ok);
++    EXPECT_EQ(bytes.size(), prepared.encoded_size);
++    if (direct && !evict_and_verify_file_cache(prepared.path, false)) {
++        throw std::runtime_error("Direct read populated the page cache, refusing buffered fallback");
++    }
++    if (cold) {
++        if (storage_bytes < prepared.encoded_size) {
++            throw std::runtime_error("Cold read did not fetch the complete stream from storage");
++        }
++        std::cout << "[storage-read] mode=" << prepared.mode
++                  << " file_bytes=" << prepared.encoded_size
++                  << " read_bytes=" << storage_bytes << " passes=1\n";
++    }
++
++    common::ByteStream stream(1024, common::MOD_DECODER_OBJ);
++    if (!bytes.empty()) stream.write_buf(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
++    SprintzOptInt64Decoder decoder("delta", sprintz_decode_simd_enabled());
++    std::vector<int64_t> decoded;
++    decoded.reserve(data.size());
++    const auto cpu_start = std::chrono::high_resolution_clock::now();
++    decode_pages(decoder, data.size(), stream, decoded);
++    const auto cpu_end = std::chrono::high_resolution_clock::now();
++    EXPECT_EQ(decoded, data);
++    const int64_t io_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(io_end - io_start).count();
++    const int64_t cpu_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(cpu_end - cpu_start).count();
++    return Result{name, prepared.mode, static_cast<int64_t>(data.size()), prepared.encoded_size,
++                  0, 0, io_ns, cpu_ns, 1, WriteStages{}, storage_bytes};
++}
++
++#ifdef __linux__
++TEST(SprintzPackSize8VsOptimal, FileCacheEvictionAndAccounting) {
++    char path[] = "/tmp/tsfile-cache-check-XXXXXX";
++    int fd = mkstemp(path);
++    ASSERT_GE(fd, 0);
++    const std::vector<char> data(1024 * 1024, 'x');
++    size_t written = 0;
++    while (written < data.size()) {
++        ssize_t count = ::write(fd, data.data() + written, data.size() - written);
++        ASSERT_GT(count, 0);
++        written += count;
++    }
++    ASSERT_EQ(fsync(fd), 0);
++    ASSERT_EQ(::close(fd), 0);
++    auto check_read = [&](bool cold) {
++        if (cold) {
++            EXPECT_TRUE(evict_and_verify_file_cache(path));
++        }
++        const int64_t before = process_storage_read_bytes();
++        std::vector<char> actual;
++        EXPECT_TRUE(read_whole_file(path, actual));
++        const int64_t delta = process_storage_read_bytes() - before;
++        EXPECT_EQ(actual, data);
++        if (cold) {
++            EXPECT_GE(delta, static_cast<int64_t>(data.size()));
++        } else {
++            EXPECT_EQ(delta, 0);
++        }
++    };
++    check_read(true);
++    check_read(false);
++    check_read(true);
++    EXPECT_EQ(unlink(path), 0);
++}
++
++TEST(SprintzPackSize8VsOptimal, DirectReadAlignedAndTail) {
++    for (size_t size : {size_t(1), size_t(511), size_t(512), size_t(513), size_t(4096), size_t(4099)}) {
++        char path[] = "/tmp/tsfile-direct-check-XXXXXX";
++        int fd = mkstemp(path);
++        ASSERT_GE(fd, 0);
++        std::vector<char> expected(size);
++        for (size_t i = 0; i < size; ++i) expected[i] = static_cast<char>(i % 251);
++        size_t written = 0;
++        while (written < size) {
++            ssize_t count = ::write(fd, expected.data() + written, size - written);
++            ASSERT_GT(count, 0);
++            written += count;
++        }
++        ASSERT_EQ(fsync(fd), 0);
++        ASSERT_EQ(::close(fd), 0);
++        ASSERT_TRUE(evict_and_verify_file_cache(path));
++        const int64_t before = process_storage_read_bytes();
++        std::vector<char> actual;
++        EXPECT_TRUE(read_direct_file(path, actual, 512));
++        EXPECT_GE(process_storage_read_bytes() - before, static_cast<int64_t>(size));
++        EXPECT_EQ(actual, expected);
++        EXPECT_TRUE(evict_and_verify_file_cache(path, false));
++        EXPECT_EQ(unlink(path), 0);
++    }
++}
++#endif
++
+@@ -500,0 +809,3 @@ static Result avg_results(const std::vector<Result> &rs) {
++    out.read_passes = 0;
++    out.stages = WriteStages{};
++    out.storage_read_bytes = 0;
+@@ -506,0 +818,6 @@ static Result avg_results(const std::vector<Result> &rs) {
++        out.read_passes += r.read_passes;
++        out.storage_read_bytes += r.storage_read_bytes;
++        out.stages.open_ns += r.stages.open_ns;
++        out.stages.write_ns += r.stages.write_ns;
++        out.stages.sync_ns += r.stages.sync_ns;
++        out.stages.close_ns += r.stages.close_ns;
+@@ -512,0 +830,6 @@ static Result avg_results(const std::vector<Result> &rs) {
++    out.read_passes /= n;
++    out.storage_read_bytes /= n;
++    out.stages.open_ns /= n;
++    out.stages.write_ns /= n;
++    out.stages.sync_ns /= n;
++    out.stages.close_ns /= n;
+@@ -525 +848,2 @@ static void append_csv(const std::string &path, const std::vector<Result> &rows)
+-               "Read Time (ns),Read IO (ns),Read Decode (ns),Points,Compression Ratio\n";
++               "Read Time (ns),Read IO (ns),Read Decode (ns),Points,Compression Ratio,Read Passes,"
++               "Write Open (ns),Write Syscall (ns),Write Sync (ns),Write Close (ns),Storage Read (bytes)\n";
+@@ -534 +858,3 @@ static void append_csv(const std::string &path, const std::vector<Result> &rows)
+-            << "," << r.read_decode_ns << "," << r.points << "," << ratio << "\n";
++            << "," << r.read_decode_ns << "," << r.points << "," << ratio << "," << r.read_passes
++            << "," << r.stages.open_ns << "," << r.stages.write_ns << "," << r.stages.sync_ns
++            << "," << r.stages.close_ns << "," << r.storage_read_bytes << "\n";
+@@ -540 +866,3 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-    const std::string directory =
++    const char *input_env = std::getenv("TSFILE_BENCHMARK_DATA_DIR");
++    const char *output_env = std::getenv("TSFILE_BENCHMARK_OUTPUT_DIR");
++    const std::string directory = input_env ? input_env :
+@@ -542 +870 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-    const std::string output_dir =
++    const std::string output_dir = output_env ? output_env :
+@@ -557 +885,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-    const int dataset_repeat = 100;  // expand each dataset by 100x, as requested
++    const int dataset_repeat = std::max(1, getenv_int_default("TSFILE_BENCHMARK_DATA_REPEAT", 100));
++    const bool read_only = getenv_int_default("TSFILE_BENCHMARK_READ_ONLY", 0) != 0;
+@@ -574 +903 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-        if (!ends_with(name, ".csv")) continue;
++        if (!ends_with(name, ".csv") && !ends_with(name, ".bin")) continue;
+@@ -578,0 +908,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
++        const int max_values = getenv_int_default("TSFILE_BENCHMARK_MAX_VALUES", 0);
++        if (max_values && data.size() > static_cast<size_t>(max_values)) data.resize(max_values);
+@@ -579,0 +911,5 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
++        ASSERT_LT(data.size(), static_cast<size_t>(INT32_MAX));
++
++        std::cout << "[benchmark] dataset=" << name << " points=" << (long long)data.size()
++                  << " repeat=" << dataset_repeat << " io_block_bytes=" << write_fsync_chunk_bytes()
++                  << std::endl;
+@@ -581 +917,52 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-        std::cout << "[benchmark] dataset=" << name << " points=" << (long long)data.size() << std::endl;
++        if (!read_only) {
++            uint64_t expected_bytes = 0;
++            for (size_t base = 0; base < data.size(); base += page_capacity()) {
++                const int n = static_cast<int>(std::min(page_capacity(), data.size() - base)) - 1;
++                if (!n) { expected_bytes += 13; continue; }
++                std::vector<int64_t> residuals(n);
++                std::vector<int> widths(n);
++                for (int i = 0; i < n; ++i) {
++                    int64_t delta = data[base + i + 1] - data[base + i];
++                    residuals[i] = delta <= 0 ? -2 * delta : 2 * delta - 1;
++                    widths[i] = residuals[i] ? 64 - __builtin_clzll(static_cast<uint64_t>(residuals[i])) : 0;
++                }
++                const int limit = std::min(max_pack_size(), n);
++                const int overhead = max_pack_size() > 32 ? 88 : 80;
++                // Independent exhaustive oracle: no bounds or candidate pruning.
++                const int levels = 32 - __builtin_clz(static_cast<unsigned>(limit));
++                std::vector<std::vector<uint8_t>> rmq(levels);
++                rmq[0].assign(widths.begin(), widths.end());
++                for (int k = 1; k < levels; ++k) {
++                    int span = 1 << k;
++                    rmq[k].resize(n - span + 1);
++                    for (int i = 0; i + span <= n; ++i)
++                        rmq[k][i] = std::max(rmq[k - 1][i], rmq[k - 1][i + span / 2]);
++                }
++                int expected = 1;
++                int64_t minimum = INT64_MAX;
++                for (int s = 1; s <= limit; ++s) {
++                    int64_t cost = ((static_cast<int64_t>(n) + s - 1) / s) * overhead;
++                    for (int l = 0; l < n; l += s) {
++                        int end = std::min(l + s, n);
++                        int k = 31 - __builtin_clz(static_cast<unsigned>(end - l));
++                        int width = std::max(rmq[k][l], rmq[k][end - (1 << k)]);
++                        int64_t bits = static_cast<int64_t>(end - l) * width;
++                        cost += paged() ? ((bits + 7) / 8) * 8 : bits;
++                    }
++                    if (cost < minimum) { minimum = cost; expected = s; }
++                }
++                int actual = paged()
++                    ? storage::optimal::page_pack_search(rmq[0], overhead, false, true, limit)
++                    : storage::optimal::SprintzOptimalPackSize::find_optimal_pack_size(
++                        residuals.data(), n, nullptr, false, max_pack_size(), overhead);
++                ASSERT_EQ(actual, expected);
++                expected_bytes += 2 + minimum / 8;
++            }
++            std::cout << "[selector] exhaustive_match=PASS page_values=" << page_capacity() << std::endl;
++            if (paged()) {
++                common::ByteStream wire(1024, common::MOD_ENCODER_OBJ);
++                SprintzOptInt64Encoder opt(true, fixed_pack_size(), "delta", 512, false, max_pack_size(), true);
++                encode_pages(opt, data, wire);
++                ASSERT_EQ(expected_bytes, wire.total_size());
++            }
++        }
+@@ -587 +974 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-                                      /*fixed_pack_size=*/8,
++                                      fixed_pack_size(),
+@@ -590,5 +977,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-                                      /*enable_simd=*/sprintz_encode_simd_enabled());
+-            for (auto v : data) {
+-                enc.encode(v, out);
+-            }
+-            enc.flush(out);
++                                      sprintz_encode_simd_enabled(), max_pack_size(), paged());
++            encode_pages(enc, data, out);
+@@ -599,0 +984,12 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
++        std::vector<PreparedReadStream> prepared;
++        if (read_only) {
++            std::cout << "[read-only] prepare_untimed=1 read_passes=1 io_block_bytes="
++                      << read_chunk_bytes() << std::endl;
++            prepared.push_back(prepare_read_stream(name, data, false, output_dir));
++            prepared.push_back(prepare_read_stream(name, data, true, output_dir));
++        }
++        auto sample = [&](bool optimal, int64_t iteration) {
++            if (read_only) return run_once_prepared_read(name, data, prepared[optimal], output_dir);
++            return run_once_one_dataset(name, data, optimal, output_dir, iteration);
++        };
++
+@@ -603 +999 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-            (void)run_once_one_dataset(name, data, /*optimal=*/false, output_dir, w);
++            (void)sample(false, w);
+@@ -605 +1001 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-            (void)run_once_one_dataset(name, data, /*optimal=*/true, output_dir, w);
++            (void)sample(true, w);
+@@ -609 +1005 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-            (void)run_once_one_dataset(name, data, /*optimal=*/true, output_dir, w + warmup_repeats);
++            (void)sample(true, w + warmup_repeats);
+@@ -611 +1007 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-            (void)run_once_one_dataset(name, data, /*optimal=*/false, output_dir, w + warmup_repeats);
++            (void)sample(false, w + warmup_repeats);
+@@ -623 +1019 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-                run_once_one_dataset(name, data, /*optimal=*/false, output_dir, iter_id));
++                sample(false, iter_id));
+@@ -626 +1022 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-                run_once_one_dataset(name, data, /*optimal=*/true, output_dir, iter_id));
++                sample(true, iter_id));
+@@ -632 +1028 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-                run_once_one_dataset(name, data, /*optimal=*/true, output_dir, iter_id));
++                sample(true, iter_id));
+@@ -635 +1031 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-                run_once_one_dataset(name, data, /*optimal=*/false, output_dir, iter_id));
++                sample(false, iter_id));
+@@ -639,0 +1036,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
++        append_csv(output_dir + "/raw_samples.csv", pack8_samples);
++        append_csv(output_dir + "/raw_samples.csv", opt_samples);
+@@ -651 +1048,0 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-
