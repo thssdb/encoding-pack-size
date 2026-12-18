@@ -15,14 +15,14 @@ FOLDERS = dict(
     prepare="distributions", sweep="sweep", search="search", layouts="layout-run", system="system-run"
 )
 FIGURES = {
-    2: ("selected10_optimal_pack_size_distribution", "prepare", charts.frequency),
+    2: ("optimal_pack_size_distribution", "prepare", charts.frequency),
     3: ("pack_cost_panels", "prepare", charts.cost),
-    10: ("selected10_optimal_pack_size_per_dataset", "prepare", charts.histogram),
-    11: ("selected10_pack_methods", "sweep", charts.comparison),
+    10: ("optimal_pack_size_per_dataset", "prepare", charts.histogram),
+    11: ("pack_methods", "sweep", charts.comparison),
     12: ("bp_vary_page_size", "sweep", partial(charts.comparison, sweep=True)),
-    13: ("selected10_tradeoff", "sweep", charts.tradeoff),
+    13: ("tradeoff", "sweep", charts.tradeoff),
     14: ("bp_search_stacked", "search", charts.search),
-    15: ("selected10_pruning_rate", "sweep", charts.pruning),
+    15: ("pruning_rate", "sweep", charts.pruning),
     16: ("codec_layout", "layouts", charts.layouts_figure),
     17: ("system_compare", "system", charts.system),
 }

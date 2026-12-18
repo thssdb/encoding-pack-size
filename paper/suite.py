@@ -14,8 +14,6 @@ CAPS = (1024, 128, 256, 512, 2048, 4096, 8192)
 SHARD = 4 * 1024 * 1024
 NAMES = {"FIXED": "Fixed", "POWERS2_PRUNE": "Prune-Pow2", "ALL": "All", "PRUNE_RMQ": "Prune-RMQ"}
 SEARCH = ("ALL", "PRUNE", "RMQ", "PRUNE_RMQ", "POW2", "PRUNE_POW2")
-# Preserve the shuffled timing order when using the manuscript abbreviations.
-SEARCH_SEEDS = dict(zip(TABLE, ("T287", "T242", "NY", "P071", "C025", "U004", "T280", "P000", "T255", "P094")))
 COUNTS = ("evaluated", "prop1", "prop2", "prop3", "prop4", "prop5", "candidates")
 METRICS = ("ratio", "encode_ns_per_point", "decode_ns_per_point", "pruned_pct",
            "multiples_pct", "bounds_pct", "monotonicity_pct")
@@ -44,7 +42,7 @@ def parts(path, label):
         index = 0
         while data := src.read(SHARD * 8):
             chunk.write_bytes(data)
-            yield f"N{index:04d}", chunk
+            yield f"{label}_{index:04d}", chunk
             index += 1
 
 
@@ -198,7 +196,7 @@ def main():
             batches = []
             for name, file in parts(path, label):
                 csv = raw / f"search_{name}.csv"
-                run("SearchAblation", file, SEARCH_SEEDS.get(name, name), csv)
+                run("SearchAblation", file, name, csv)
                 batches.append(read(csv))
             search.append(summarize_search(label, path.stat().st_size // 8, batches))
     if histogram:

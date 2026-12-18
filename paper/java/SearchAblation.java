@@ -9,6 +9,17 @@ import java.util.*;
 public final class SearchAblation {
   enum Variant { ALL, PRUNE, RMQ, PRUNE_RMQ, POW2, PRUNE_POW2 }
 
+  // Keep the paper's warmup and timed permutations independent of display names.
+  private static final Map<String, Long> ORDER_SEEDS = Map.of(
+      "UK", 22813500L, "ON", 22813371L, "NY", 20263722L, "EP", 22692377L, "MT", 22304943L,
+      "CV", 22841118L, "QQ", 22813493L, "CS", 22692159L, "RF", 22813405L, "FS", 22692442L);
+
+  static long orderSeed(String part) {
+    // Each NY shard has its own shuffle, keyed by N and the zero-padded shard index.
+    if (part.startsWith("NY_")) return 20261215L + ("N" + part.substring(3)).hashCode();
+    return ORDER_SEEDS.getOrDefault(part, 20261215L + part.hashCode());
+  }
+
   static Selection choose(long[] data, Variant v) {
     switch (v) {
       case PRUNE_POW2: return Pow2PruneRMQ.select(data, false);
@@ -55,7 +66,7 @@ public final class SearchAblation {
       bytes += (91 + all.cost + 7) / 8;
       powerBytes += (91 + powers.cost + 7) / 8;
     }
-    Random rng = new Random(20261215L + args[1].hashCode());
+    Random rng = new Random(orderSeed(args[1]));
     Collections.shuffle(order, rng);
     int[] batches = new int[order.size()];
     for (Variant v : order) {
