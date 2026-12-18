@@ -1,6 +1,5 @@
-# Python plotting stack (see README §3.1). Requires Python 3.9+.
-pandas>=2.0,<3
-matplotlib>=3.7,<4
+# Python 3.11: input conversion, editable charts and vector export checks.
 numpy>=1.24,<3
-scipy>=1.10,<2
-openpyxl>=3.1,<4
+pyarrow>=15,<25
+python-pptx>=1.0.2,<2
+PyMuPDF>=1.24,<2

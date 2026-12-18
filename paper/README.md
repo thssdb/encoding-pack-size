@@ -1,9 +1,8 @@
 # Pack-size experiments
 
-Run from the repository root. This directory produces **new measurements and
-CSV tables**, not precomputed results or camera-ready artwork. Each command
-requires a fresh output directory. Do not mix these measurements with the
-earlier CSV files at the repository root.
+Run from the repository root with a fresh output directory for each command.
+The benchmarks produce measurement tables. The plotting scripts read those
+tables and produce editable PowerPoint figures, PDF, EPS and PNG files.
 
 ## Quick check
 
@@ -33,34 +32,44 @@ runs both transforms and the six search variants. Its timings are not paper resu
 
 ## Input contract
 
-Supply the integer sequences separately, in their original order. Each file
-is a single nonempty column of **little-endian signed 64-bit integers** without
-a header, timestamps or interleaved identifiers. Filenames are case-sensitive.
-The legacy `TestData/` CSVs are not the Table 2 inputs. Do not repeat or
-truncate the input files before running the programs. To convert an already
-clean integer column, write each value with Python's `struct.pack("<q", value)`.
-The runners do not infer missing-value policies, scale floating-point values or
-download source data. Matching lengths alone does not establish identical inputs.
+Install the Python packages with `python3 -m pip install -r requirements.txt`.
+[The ten Table 2 sequences](../TestData/) are univariate, headerless and in
+experimental order. NY is split by month (2010-01 through 2015-12 inclusive).
+Concatenate in filename order without resetting page boundaries at month
+boundaries. The other nine inputs each use one CSV. No timestamps, indexes,
+padding or replicated observations are needed.
+
+```sh
+python3 -B paper/inputs.py --check-only
+python3 -B paper/inputs.py --out target/table2
+```
+
+Each command streams the CSVs, checks point counts and hashes the recovered
+little-endian signed int64 values against [the input manifest](inputs.py).
+The first needs no permanent binary files. The second writes the same bytes
+into a new directory (about 7.49 GiB total). Use `--datasets UK ON` for a subset.
+The measurements use the complete sequences except for Figure 16 as noted below.
+Refer to each source for its attribution and usage terms.
 
 | Table 2 file | Source / field | Points |
 | --- | --- | ---: |
-| UK.bin | UK Electricity Generation Mix, storage | 126476 |
-| ON.bin | OONI historical measurements, ok_count | 1623543 |
-| NY.bin | NYC yellow taxi, passenger_count, January 2010 through December 2015 | 1000550578 |
-| EP.bin | EPM-Education, epm_0 value | 100000 |
-| MT.bin | Metro Interstate Traffic Volume, clouds_all | 48204 |
-| CV.bin | Covertype, Vertical_Distance_To_Hydrology | 581012 |
-| QQ.bin | QQQ minute data, volume | 1802050 |
-| CS.bin | CS-Sensors, value | 100000 |
-| RF.bin | REG-Forecasting v2, generation value | 103079 |
-| FS.bin | FANYP-Sensors, value | 180131 |
+| UK.bin | [UK Electricity Generation Mix](https://huggingface.co/datasets/THULab/uk_electricity_generation_mix_2019_2026), storage | 126476 |
+| ON.bin | [OONI historical measurements](https://huggingface.co/datasets/THULab/ooni_censorship_historical), ok_count | 1623543 |
+| NY.bin | [NYC yellow taxi](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), passenger_count, January 2010 through December 2015 | 1000550578 |
+| EP.bin | [EPM-Education](https://doi.org/10.24432/C5NP5K), epm_0 value | 100000 |
+| MT.bin | [Metro Interstate Traffic Volume](https://doi.org/10.24432/C5X60B), clouds_all | 48204 |
+| CV.bin | [Covertype](https://archive.ics.uci.edu/dataset/31/covertype), Vertical_Distance_To_Hydrology | 581012 |
+| QQ.bin | [QQQ minute data](https://huggingface.co/datasets/THULab/timeseries-1m-QQQ-10y), volume | 1802050 |
+| CS.bin | [CS-Sensors](https://github.com/thssdb/REGER/tree/main/iotdb_datasets_lists), value | 100000 |
+| RF.bin | [REG-Forecasting v2](https://huggingface.co/datasets/THULab/reg_forecasting_v2), generation value | 103079 |
+| FS.bin | [FANYP-Sensors](https://github.com/thssdb/REGER/tree/main/iotdb_datasets_lists), value | 180131 |
 
 ## In-memory experiments
 
 ```sh
-python3 -B paper/suite.py prepare target/distributions --input /path/to/table2
-python3 -B paper/suite.py sweep target/sweep --input /path/to/table2
-python3 -B paper/suite.py search target/search --input /path/to/table2
+python3 -B paper/suite.py prepare target/distributions --input target/table2
+python3 -B paper/suite.py sweep target/sweep --input target/table2
+python3 -B paper/suite.py search target/search --input target/table2
 ```
 
 For a short run add `--datasets UK` and, for the sweep, `--capacity 1024`.
@@ -102,6 +111,43 @@ were paired observations.
   (All - Prune) / All and (Prune - Prune-RMQ) / All. The restricted comparison
   uses the unpruned power-of-two search as its denominator.
 
+## Plotting
+
+[plot.py](plot.py) takes figure numbers in manuscript order and reads only
+the summaries listed above. It does not fetch measurements or rerun benchmarks.
+For example, after running the three in-memory experiments on all ten inputs:
+
+```sh
+python3 -B paper/plot.py 2 3 10 11 12 13 14 15 --out target/in-memory-figures
+```
+
+After the C++ runs below, render Figures 16 and 17, or omit the numbers to
+render all ten figures. Supply the same system output directory used for the
+TsFile run.
+
+```sh
+python3 -B paper/plot.py 16 17 --system /path/to/new-nvme-output --out target/cpp-figures
+python3 -B paper/plot.py --system /path/to/new-nvme-output --out target/all-figures
+```
+
+The default `--root target` contains `distributions`, `sweep`, `search`,
+`layout-run` and `system-run`. Override individual directories with
+`--prepare`, `--sweep`, `--search`, `--layouts` and `--system`.
+Use the full seven-capacity sweep for Figure 12. A subset run produces
+subset means, not paper-wide means.
+
+- `--pptx-only` needs just the Python packages. Each slide is a group of
+  editable vector shapes. A quick check of the input and plotting tests is
+  `python3 -B paper/test_plots.py`.
+- Full export also requires LibreOffice (`soffice`), Ghostscript (`pdf2ps`),
+  `ps2eps` and `epstopdf` on PATH. Install Times New Roman for matching text
+  metrics. The renderer checks the PDF and the EPS round-trip for vector
+  content and saves a PNG of the EPS proof. Conversion uses a temporary
+  LibreOffice profile.
+- One example without real data, after the smoke test above:
+  `python3 -B paper/plot.py 2 --prepare target/paper-smoke --out target/synthetic-figure --pptx-only`.
+  This exercises the plot pipeline, not the paper distribution.
+
 ## C++ comparisons
 
 Use a C++17 compiler for layouts. The system benchmark requires Linux,
@@ -118,7 +164,7 @@ specified objects are needed.
 git clone https://github.com/cwida/ALP.git target/ALP
 git clone https://gitfront.io/r/Leco2023/Hk2zGFeQUSVw/Learn-to-Compress.git target/LeCo
 python3 -B paper/cpp/build.py layouts target/ALP target/LeCo target/layouts
-python3 -B paper/layouts.py target/layouts/compare /path/to/table2 target/layout-run
+python3 -B paper/layouts.py target/layouts/compare target/table2 target/layout-run
 ```
 
 ALP uses `31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce`.

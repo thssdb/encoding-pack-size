@@ -1,5 +1,5 @@
 # Optional: install https://mise.jdx.dev/ then run `mise install` in this repo
-# to put Python 3.11 + JDK 17 on PATH (typical for TsFile / Maven in §3.2).
+# to put Python 3.11 and JDK 17 on PATH for the paper experiments.
 
 [tools]
 python = "3.11"

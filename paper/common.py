@@ -1,4 +1,4 @@
-"""Shared I/O for the paper benchmarks. No data or measurements are bundled."""
+"""Shared I/O for the paper benchmarks. Measurements are generated locally."""
 from collections import defaultdict
 import csv
 from pathlib import Path
