@@ -4,6 +4,7 @@ from itertools import product
 from math import ceil, floor, isclose, isfinite, log, log10
 
 import numpy as np
+from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN
@@ -609,11 +610,14 @@ def pruning(folder):
     return deck
 
 
-def layout_panel(left, title, ylabel, codecs, layouts, colors, values, step):
-    top, bottom, span = 28, 105, 93
-    high = max(3, ceil(1.34 * values.max() / step)) * step
+def layout_panel(left, title, ylabel, codecs, layouts, colors, values, high, step):
+    top, bottom, span = 28, 79, 93
+    peak = values.max()
+    if peak > high:
+        step = ceil(spacing(peak, high // step))
+        high = ceil(peak / step) * step
     art.label(left + span / 2, 18, 115, title)
-    art.label(left - (24 if left > 100 else 17), (top + bottom) / 2, 86, ylabel, angle=270)
+    art.label(left - (24 if left > 100 else 19), (top + bottom) / 2, 86, ylabel, angle=270)
     for i in range(round(high / step) + 1):
         y = bottom - i * step / high * (bottom - top)
         art.line(left - 1.6, y, left, y, weight=0.4)
@@ -646,18 +650,22 @@ def layouts_figure(folder):
         for metric in ("ratio", "encode_ns_per_point")
     ]
     check(min(ratios.min(), times.min()) > 0, "Non-positive layout metric")
-    deck = new(246, 120)
+    # An empty slide lets the EPS exporter crop to the plotted content.
+    deck = Presentation()
+    deck.slide_width, deck.slide_height = pt(246), pt(94)
+    art.shapes = deck.slides.add_slide(deck.slide_layouts[6]).shapes
     for j, (x, length) in enumerate([(31, 22), (80, 46), (153, 48)]):
         bar(x, 3, 12, 6.3, colors[j], j, layouts[j])
         art.label(x + 14 + length / 2, 6, length, layouts[j])
     layout_panel(
-        22, "(a) Mean compression ratio", "compression ratio", codecs, layouts, colors, ratios, 2
+        22, "(a) Mean compression ratio", "compression ratio", codecs, layouts, colors, ratios, 12, 2
     )
-    step = spacing(1.34 * times.max(), 5)
     layout_panel(
-        149, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times, step
+        149, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times, 150, 30
     )
     for shape in art.shapes:
+        # Keep the rotated y-axis label inside the PDF page before EPS cropping.
+        shape.left += pt(2)
         if shape.has_text_frame and shape.text:
             size = 7.6 if shape.text.isdecimal() or shape.text in codecs else 8.05
             for run in shape.text_frame.paragraphs[0].runs:

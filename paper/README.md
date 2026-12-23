@@ -48,7 +48,7 @@ Each command streams the CSVs, checks point counts and hashes the recovered
 little-endian signed int64 values against [the input manifest](inputs.py).
 The first needs no permanent binary files. The second writes the same bytes
 into a new directory (about 7.49 GiB total). Use `--datasets UK ON` for a subset.
-The measurements use the complete sequences except for Figure 16 as noted below.
+Figure 16 uses all ten sequences in full, including each final partial page.
 Refer to each source for its attribution and usage terms.
 
 | Table 2 file | Source / field | Points |
@@ -160,27 +160,48 @@ specified objects are needed.
 
 ### Figure 16
 
+Prepare all ten inputs with the [Table 2 commands](#input-contract) above.
+Run the following commands from the repository root.
+
 ```sh
 git clone https://github.com/cwida/ALP.git target/ALP
 git clone https://gitfront.io/r/Leco2023/Hk2zGFeQUSVw/Learn-to-Compress.git target/LeCo
 python3 -B paper/cpp/build.py layouts target/ALP target/LeCo target/layouts
 python3 -B paper/layouts.py target/layouts/compare target/table2 target/layout-run
+python3 -B paper/plot.py 16 --layouts target/layout-run --out target/figure16
 ```
 
 ALP uses `31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce`.
 LeCo uses `56dfc9015afe4d42e8e4ac3b8d67fd38d55700be`.
-The LeCo patch adapts its headers and suppresses the original residual write
-to avoid packing twice. The TS2Diff transform is in [compare.cpp](cpp/compare.cpp).
+The LeCo patch prevents duplicate residual writes and fixes node cleanup.
+[compare.cpp](cpp/compare.cpp) implements the TS2Diff transform.
 
-Each input contributes its first 32 complete 1024-value pages. Input values
-must fit int32 and the ALP path must select ALP, not ALP-RD. The same integers
-are represented exactly as doubles for ALP. Fixed (called Original in the raw
-CSV) keeps one width per vector, model segment or delta block, not s = 8.
-The searches add a ten-bit size field and per-pack widths to nonzero-width
-units. The benchmark verifies transformed values, boundaries, search results
-and full decoding. All three layouts use the same scalar packing kernel.
-It measures the layout change, not native library throughput. Report the mean
-of per-dataset medians after one warmup and five timed rounds.
+All three codecs process the complete sequences from all ten datasets
+(1,005,215,073 integers across 981,660 pages). Each page holds up to 1,024
+values. The benchmark processes consecutive batches of up to 32 pages.
+Each final partial page contributes only its actual values.
+
+The inputs fit in int32. ALP represents them exactly as doubles and uses
+`e = f = 0` without sampling. It repeats the last value only in its internal
+vector buffer. Each page header retains the two eight-bit parameter fields.
+The benchmark checks both fields and verifies that ALP produces no exceptions.
+
+All layouts share a scalar packing kernel to isolate the effect of the
+layout within each codec. Fixed (`Original` in the raw CSVs) uses one width
+per ALP vector, LeCo model segment or TS2Diff delta block. Both searches
+add a ten-bit pack size and per-pack widths to each nonzero-width unit.
+The benchmark checks transformed values, compares both searches with
+exhaustive search over their respective candidates and verifies every decode.
+
+Each batch has one checked warmup and five timed rounds. The driver sums
+the batches into 90 rows in `check.csv` and 450 rows in `time.csv`.
+For a dataset with `n` values, the ratio is `8 * n / total_compressed_bytes`.
+Sum the batch times for each round before taking the median of the five
+totals. Divide by `n` to obtain ns/point. The ten datasets in `per_dataset.csv`
+have equal weight in `means.csv`. Timings can vary across runs.
+
+The plot command reads `means.csv` and writes `codec_layout` in editable
+PowerPoint, PDF, EPS and PNG formats.
 
 ### Figure 17
 

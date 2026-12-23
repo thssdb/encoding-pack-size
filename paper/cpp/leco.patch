@@ -1,23 +1,25 @@
 diff --git a/headers/ALEX/alex.h b/headers/ALEX/alex.h
-index b44f22f..3fb3bfe 100644
+index b44f22f..c86f14b 100644
 --- a/headers/ALEX/alex.h
 +++ b/headers/ALEX/alex.h
-@@ -626,2 +626,3 @@ class Alex {
+@@ -626,2 +626,4 @@ class Alex {
 -      data_node_allocator().destroy(static_cast<data_node_type*>(node));
 -      data_node_allocator().deallocate(static_cast<data_node_type*>(node), 1);
 +      auto alloc = data_node_allocator();
-+      std::allocator_traits<decltype(alloc)>::destroy(alloc, static_cast<data_node_type*>(node));
-+      alloc.deallocate(static_cast<data_node_type*>(node), 1);
-@@ -629,2 +630,3 @@ class Alex {
++      auto* typed = static_cast<data_node_type*>(node);
++      std::allocator_traits<decltype(alloc)>::destroy(alloc, typed);
++      alloc.deallocate(typed, 1);
+@@ -629,2 +631,4 @@ class Alex {
 -      model_node_allocator().destroy(static_cast<model_node_type*>(node));
 -      model_node_allocator().deallocate(static_cast<model_node_type*>(node), 1);
 +      auto alloc = model_node_allocator();
-+      std::allocator_traits<decltype(alloc)>::destroy(alloc, static_cast<model_node_type*>(node));
-+      alloc.deallocate(static_cast<model_node_type*>(node), 1);
-@@ -2820 +2822 @@ class Alex {
++      auto* typed = static_cast<model_node_type*>(node);
++      std::allocator_traits<decltype(alloc)>::destroy(alloc, typed);
++      alloc.deallocate(typed, 1);
+@@ -2820 +2824 @@ class Alex {
 -      int bit_pos = static_cast<int>(63 - _lzcnt_u64(cur_bitmap_data_));
 +      int bit_pos = static_cast<int>(63 - __builtin_clzll(cur_bitmap_data_));
-@@ -2946 +2948 @@ class Alex {
+@@ -2946 +2950 @@ class Alex {
 -      int bit_pos = static_cast<int>(63 - _lzcnt_u64(cur_bitmap_data_));
 +      int bit_pos = static_cast<int>(63 - __builtin_clzll(cur_bitmap_data_));
 diff --git a/headers/ALEX/alex_base.h b/headers/ALEX/alex_base.h
@@ -178,7 +180,7 @@ index aa37b62..134e33b 100644
 -#include <snappy.h>
 +// unused Snappy dependency
 diff --git a/headers/piecewise_cost_merge_integer_template_link.h b/headers/piecewise_cost_merge_integer_template_link.h
-index 7d88aec..ff86383 100644
+index 7d88aec..2df9851 100644
 --- a/headers/piecewise_cost_merge_integer_template_link.h
 +++ b/headers/piecewise_cost_merge_integer_template_link.h
 @@ -68,0 +69 @@ namespace Codecset {
@@ -186,6 +188,9 @@ index 7d88aec..ff86383 100644
 @@ -278 +279 @@ namespace Codecset {
 -            if (delta_final_max_bit) {
 +            if (delta_final_max_bit && materialize_residual_payload) {
+@@ -578 +579 @@ namespace Codecset {
+-            while (current != &tail && current->next != &tail) {
++            while (current != &tail) {
 diff --git a/headers/string/leco_uint256.h b/headers/string/leco_uint256.h
 index 94ad358..eb44337 100644
 --- a/headers/string/leco_uint256.h

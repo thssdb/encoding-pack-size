@@ -35,6 +35,8 @@ for each command when repeating a run.
   all ten benchmark inputs (8,041,720,584 bytes). See the [source table](paper/README.md#input-contract).
 - [Run the benchmarks](paper/README.md#in-memory-experiments), then
   [render the figures](paper/README.md#plotting) from the generated summaries.
-  Figure 16 uses the first 32 full pages of each Table 2 input. Figure 17
-  uses a **separate** TsFile workload, not included in this repository.
+  [Figure 16](paper/README.md#figure-16) compares ALP, LeCo and TS2Diff on
+  all 1,005,215,073 points from the ten sequences. ALP represents the integers
+  as doubles and fixes the exponent and factor at zero (`e = f = 0`).
+  Figure 17 uses a **separate** TsFile workload, not included in this repository.
 - Only inputs and source code are distributed. Timings and plots are generated locally.
