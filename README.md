@@ -35,8 +35,12 @@ for each command when repeating a run.
   all ten benchmark inputs (8,041,720,584 bytes). See the [source table](paper/README.md#input-contract).
 - [Run the benchmarks](paper/README.md#in-memory-experiments), then
   [render the figures](paper/README.md#plotting) from the generated summaries.
-  [Figure 16](paper/README.md#figure-16) compares ALP, LeCo and TS2Diff on
-  all 1,005,215,073 points from the ten sequences. ALP represents the integers
-  as doubles and fixes the exponent and factor at zero (`e = f = 0`).
-  Figure 17 uses a **separate** TsFile workload, not included in this repository.
-- Only inputs and source code are distributed. Timings and plots are generated locally.
+- [Figure 16](paper/README.md#figure-16) compares Fixed, Prune-Pow2 and
+  Prune-RMQ within ALP, LeCo, TS2Diff and NeaTS on all ten complete sequences.
+  ALP uses double-precision values with `e = f = 0`. NeaTS experiment A uses
+  offset residuals and runs one range at a time in a single process.
+  To redraw the figure from the [12 reported means](paper/figure16/means.csv)
+  without benchmarking, run
+  `python3 -B paper/plot.py 16 --layouts paper/figure16 --out target/figure16-reference --pptx-only`.
+- Figure 17 uses a [separate TsFile workload](paper/README.md#figure-17)
+  supplied by the user. Raw timings and rendered figures are generated locally.

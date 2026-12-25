@@ -610,38 +610,103 @@ def pruning(folder):
     return deck
 
 
-def layout_panel(left, title, ylabel, codecs, layouts, colors, values, high, step):
-    top, bottom, span = 28, 79, 93
-    peak = values.max()
-    if peak > high:
-        step = ceil(spacing(peak, high // step))
-        high = ceil(peak / step) * step
-    art.label(left + span / 2, 18, 115, title)
-    art.label(left - (24 if left > 100 else 19), (top + bottom) / 2, 86, ylabel, angle=270)
-    for i in range(round(high / step) + 1):
-        y = bottom - i * step / high * (bottom - top)
-        art.line(left - 1.6, y, left, y, weight=0.4)
-        art.label(left - 10.5, y, 16, f"{i*step:g}", right=True)
+def interrupted_bar(x, y, width, height, color, index, name, upper):
+    # A sloping end on each side of the gap marks the interruption in the bar.
+    slant = .925
+    corners = (
+        [(0, 0), (width, 0), (width, height - slant), (0, height + slant)]
+        if upper else [(0, slant), (width, -slant), (width, height), (0, height)]
+    )
+    points = [(pt(x + u), pt(y + v)) for u, v in corners]
+    path = art.shapes.build_freeform(*points[0])
+    path.add_line_segments(points[1:], close=True)
+    shape = path.convert_to_shape()
+    shape.name = name
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = RGBColor.from_string(color[1:])
+    art.stroke(shape, "20272B", .28)
+    # Intersect each diagonal hatch with the four edges, including the sloping end.
+    sign = 1 if index == 1 else -1
+    for k in range(-1, ceil((height + width + 2) / 4)):
+        offset = k * 4 - (width if sign == -1 else 0)
+        hits = []
+        for (u, v), (a, b) in zip(corners, corners[1:] + corners[:1]):
+            first, last = sign * u + v - offset, sign * a + b - offset
+            if first * last <= 0 and first != last:
+                t = first / (first - last)
+                hits.append((u + t * (a - u), v + t * (b - v)))
+        if hits:
+            (u, v), (a, b) = min(hits), max(hits)
+            if a - u > .18:
+                line(x + u, y + v, x + a, y + b, "20272B", .25)
+
+
+def layout_time_break(times):
+    # Reserve four equal intervals for the other algorithms and two for NeaTS.
+    # Both parts of the broken axis keep the same ns/point scale.
+    slow = times[-1]
+    step = spacing(max(times[:-1].max() / 4, slow.max() - slow.min()), count=1)
+    unit = 10 ** floor(log10(step))
+    center = floor(((slow.min() + slow.max()) / 2) / unit) * unit
+    if slow.max() > center + step:
+        center += unit
+    lower_max, upper_min, upper_max = 4 * step, center - step, center + step
+    if upper_min > lower_max + 2 * step and upper_min <= slow.min() <= slow.max() <= upper_max:
+        return step, lower_max, upper_min, upper_max
+    return None
+
+
+def layout_panel(left, title, ylabel, codecs, layouts, colors, values, axis_break=None):
+    top, bottom, span = 27.8, 91.0, 101.4
+    timed = ylabel == "Time (ns/point)"
+    if axis_break:
+        step, lower_max, upper_min, upper_max = axis_break
+        scale = (bottom - top - 10.1) / (6 * step)
+        lower_top, upper_base = bottom - lower_max * scale, top + 2 * step * scale
+        ticks = [i * step for i in range(5)] + [upper_min, upper_min + step, upper_max]
+
+        def y(value):
+            return bottom - value * scale if value <= lower_max else top + (upper_max - value) * scale
+    else:
+        step = spacing(values.max(), count=4) if timed else max(2, spacing(values.max(), count=6))
+        high = step * max(ceil(values.max() / step), 1 if timed else 6)
+        ticks = [i * step for i in range(round(high / step) + 1)]
+
+        def y(value):
+            return bottom - (bottom - top) * value / high
+
+    label(left + span / 2, 17.5, title, size=8.3, w=116)
+    label(left - (24.1 if timed else 16.3), (top + bottom) / 2, ylabel, size=8.15, angle=270, w=89)
+    for tick in ticks:
+        line(left - 1.55, y(tick), left, y(tick), weight=.42)
+        label(left - 13.25, y(tick), f"{tick:g}", size=7.52, w=21, right=True)
+    width = 6.25
     for group, codec in enumerate(codecs):
-        center = left + (group + 0.5) * span / 3
-        art.label(center, bottom + 7.2, 31, codec)
+        center = left + (group + .5) * span / len(codecs)
+        label(center, bottom + 6.65, codec, size=7.45, w=26)
         for j, value in enumerate(values[group]):
-            h = (bottom - top) * value / high
-            bar(
-                center + 8.7 * (j - 1) - 4,
-                bottom - h,
-                8,
-                h,
-                colors[j],
-                j,
-                f"{codec}, {layouts[j]}, {ylabel}: {value:.6f}",
-            )
-    art.line(left, top, left, bottom)
-    art.line(left, bottom, left + span, bottom)
+            x = center + (width + .7) * (j - 1) - width / 2
+            name = f"{codec}, {layouts[j]}, {ylabel}: {value:.9f}"
+            if axis_break and value > lower_max:
+                interrupted_bar(x, lower_top - 2.8, width, bottom - lower_top + 2.8,
+                                colors[j], j, name + " lower", upper=False)
+                interrupted_bar(x, y(value), width, upper_base + 2.8 - y(value),
+                                colors[j], j, name + " upper", upper=True)
+            else:
+                bar(x, y(value), width, bottom - y(value), colors[j], j, name)
+    line(left, bottom, left + span, bottom)
+    if axis_break:
+        mid = (lower_top + upper_base) / 2
+        line(left, top, left, mid - 1.65)
+        line(left, mid + 1.65, left, bottom)
+        for cy in (mid - 1.65, mid + 1.65):
+            line(left - 2.1, cy + 1.05, left + 2.1, cy - 1.05, weight=.66)
+    else:
+        line(left, top, left, bottom)
 
 
 def layouts_figure(folder):
-    codecs = ("ALP", "LeCo", "TS2Diff")
+    codecs = ("ALP", "LeCo", "TS2Diff", "NeaTS")
     layouts = ("Fixed", "Prune-Pow2", "Prune-RMQ")
     colors = ("#2474a8", "#6d7681", "#b73936")
     data = indexed(read(folder / "means.csv"), ("codec", "method"), codecs, layouts)
@@ -650,26 +715,15 @@ def layouts_figure(folder):
         for metric in ("ratio", "encode_ns_per_point")
     ]
     check(min(ratios.min(), times.min()) > 0, "Non-positive layout metric")
-    # An empty slide lets the EPS exporter crop to the plotted content.
     deck = Presentation()
-    deck.slide_width, deck.slide_height = pt(246), pt(94)
+    deck.slide_width, deck.slide_height = pt(261), pt(103)
     art.shapes = deck.slides.add_slide(deck.slide_layouts[6]).shapes
-    for j, (x, length) in enumerate([(31, 22), (80, 46), (153, 48)]):
-        bar(x, 3, 12, 6.3, colors[j], j, layouts[j])
-        art.label(x + 14 + length / 2, 6, length, layouts[j])
-    layout_panel(
-        22, "(a) Mean compression ratio", "compression ratio", codecs, layouts, colors, ratios, 12, 2
-    )
-    layout_panel(
-        149, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times, 150, 30
-    )
-    for shape in art.shapes:
-        # Keep the rotated y-axis label inside the PDF page before EPS cropping.
-        shape.left += pt(2)
-        if shape.has_text_frame and shape.text:
-            size = 7.6 if shape.text.isdecimal() or shape.text in codecs else 8.05
-            for run in shape.text_frame.paragraphs[0].runs:
-                run.font.size = art.pt(size)
+    for j, (x, length) in enumerate([(38, 21), (89, 42), (160, 46)]):
+        bar(x, 3, 12, 6.2, colors[j], j, layouts[j])
+        label(x + 14 + length / 2, 6, layouts[j], size=8.3, w=length)
+    layout_panel(22, "(a) Mean compression ratio", "Compression ratio", codecs, layouts, colors, ratios)
+    layout_panel(155.2, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times,
+                 layout_time_break(times))
     return deck
 
 

@@ -1,4 +1,4 @@
-"""Small, synthetic end-to-end tests for the input and drawing entry points."""
+"""Small end-to-end tests for the input and drawing entry points."""
 
 import gzip
 import hashlib
@@ -9,10 +9,11 @@ import struct
 from tempfile import TemporaryDirectory
 import unittest
 
+import numpy as np
 from pptx import Presentation
 
 import charts
-from common import TABLE, write
+from common import TABLE, read, write
 import drawing
 import inputs
 from plot import FIGURES, FOLDERS
@@ -103,8 +104,9 @@ def fixtures(root):
     write(
         root / "layout-run/means.csv",
         [
-            dict(codec=c, method=m, ratio=5, encode_ns_per_point=20)
-            for c, m in product(("ALP", "LeCo", "TS2Diff"), ("Fixed", "Prune-Pow2", "Prune-RMQ"))
+            dict(codec=c, method=m, ratio=5, encode_ns_per_point=1000 if c == "NeaTS" else 20)
+            for c, m in product(("ALP", "LeCo", "TS2Diff", "NeaTS"),
+                                ("Fixed", "Prune-Pow2", "Prune-RMQ"))
         ],
     )
     write(
@@ -142,8 +144,39 @@ class PlotTests(unittest.TestCase):
                     self.assertGreater(len(elements), 20)
                     if number == 14:
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
+                    if number == 16:
+                        bars = [s.name for s in elements if s.name.startswith("NeaTS, ")]
+                        self.assertEqual(len(bars), 9)
+                        self.assertEqual(sum(name.endswith(" upper") for name in bars), 3)
+                        self.assertEqual(sum(name.endswith(" lower") for name in bars), 3)
                     if number == 15:
                         self.assertTrue(any("Monotonicity" in s.name for s in elements))
+
+    def test_reported_figure16(self):
+        folder = Path(__file__).resolve().parent / "figure16"
+        deck = charts.layouts_figure(folder)
+        labels = {s.text for s in deck.slides[0].shapes if s.has_text_frame}
+        self.assertTrue({"ALP", "LeCo", "TS2Diff", "NeaTS"} <= labels)
+        self.assertTrue({"0", "120", "7180", "7210", "7240"} <= labels)
+
+    def test_layout_axis_covers_new_timings(self):
+        times = np.array([[20., 22., 24.], [40., 48., 51.], [8., 16., 32.], [813., 822., 829.]])
+        step, low, high_start, high_end = charts.layout_time_break(times)
+        self.assertLessEqual(times[:-1].max(), low)
+        self.assertLessEqual(high_start, times[-1].min())
+        self.assertGreaterEqual(high_end, times[-1].max())
+        self.assertEqual(high_end - high_start, 2 * step)
+        times[-1] = [45., 50., 60.]
+        self.assertIsNone(charts.layout_time_break(times))
+
+    def test_layout_requires_all_four_algorithms(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixtures(root)
+            rows = read(root / FOLDERS["layouts"] / "means.csv")
+            write(root / "means.csv", [row for row in rows if row["codec"] != "NeaTS"])
+            with self.assertRaisesRegex(ValueError, "NeaTS"):
+                charts.layouts_figure(root)
 
     def test_missing_and_duplicate_rows(self):
         row = dict(dataset="UK")

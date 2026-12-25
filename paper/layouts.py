@@ -1,30 +1,69 @@
 """Figure 16: compare scalar residual layouts on complete Table 2 sequences."""
 from argparse import ArgumentParser
 import csv
+from hashlib import sha256
 from pathlib import Path
 from statistics import median
 import subprocess
+
+import numpy as np
 
 from common import TABLE, check, inputs, means, write
 from inputs import EXPECTED
 
 LAYOUTS = ("Original", "Prune-Pow2", "Prune-RMQ")
-TYPES = ("ALP", "LeCo", "TS2Diff")
+BASE = ("ALP", "LeCo", "TS2Diff")
+TYPES = BASE + ("NeaTS",)
 # Each process handles up to 512 complete batches, except for the final range.
 CHUNK = 1024 * 32 * 512
 COUNTERS = ("values", "bytes", "encode_ns", "decode_ns", "searches")
 
 
-def measure(binary, name, file):
+def neats_parameters(file, expected_hash):
+    """Set a single width limit and shift from the entire sequence, including the tail."""
+    digest = sha256()
+    low, high = 2**31, -(2**31)
+    with file.open("rb") as src:
+        while data := src.read(8 * 1024 * 1024):
+            digest.update(data)
+            values = np.frombuffer(data, dtype="<i8")
+            low = min(low, int(values.min()))
+            high = max(high, int(values.max()))
+    check(digest.hexdigest() == expected_hash, f"input mismatch: {file}")
+    check(-(2**31) <= low <= high < 2**31, f"invalid integer range: {file}")
+    cap = max(2, 1 + (high - low).bit_length())
+    return cap, (1 << (cap - 1)) - min(0, low)
+
+
+def normalize_neats(row, offset, count):
+    """Normalize the experiment A stream counters to the common Figure 16 schema."""
+    check(row["group"] == "A" and int(row["offset"]) == offset
+          and int(row["pages"]) == (count + 1023) // 1024, "wrong NeaTS group or range")
+    bits = sum(int(row[k]) for k in ("header_bits", "descriptor_bits", "payload_bits", "pad_bits"))
+    check(bits == 8 * int(row["bytes"]), "inconsistent NeaTS byte count")
+    check(row["layout"] in ("Fixed", *LAYOUTS[1:]), "unknown NeaTS layout")
+    fixed = row["layout"] == "Fixed"
+    row.update(codec="NeaTS", layout="Original" if fixed else row["layout"],
+               searches=0 if fixed else int(row["nonzero"]))
+
+
+def measure(binary, name, file, params=None):
     n = EXPECTED[name][0]
+    codecs = BASE if params is None else ("NeaTS",)
     totals = {(codec, layout, r): dict.fromkeys(COUNTERS, 0)
-              for codec in TYPES for layout in LAYOUTS for r in range(-1, 5)}
+              for codec in codecs for layout in LAYOUTS for r in range(-1, 5)}
     for offset in range(0, n, CHUNK):
         count = min(CHUNK, n - offset)
-        result = subprocess.run([binary, "time", name, file, str(offset), str(count)],
-                                stdout=subprocess.PIPE, text=True, check=True)
+        if params is None:
+            command = [binary, "time", name, file, str(offset), str(count)]
+        else:
+            cap, shift = params
+            command = [binary, file, name, str(offset), str(count), str(cap), str(shift), "5"]
+        data = subprocess.check_output(command, text=True)
         pending = set(totals)
-        for row in csv.DictReader(result.stdout.splitlines()):
+        for row in csv.DictReader(data.splitlines()):
+            if params is not None:
+                normalize_neats(row, offset, count)
             key = row["codec"], row["layout"], int(row["round"])
             check(key in pending, f"{name} at {offset}: unexpected or duplicate {key}")
             pending.remove(key)
@@ -36,7 +75,7 @@ def measure(binary, name, file):
             for field in COUNTERS:
                 totals[key][field] += int(row[field] or 0)
         check(not pending, f"{name} at {offset}: missing measurements {pending}")
-        print(f"{name}: {offset + count}/{n} values", flush=True)
+        print(f"{binary.name} {name}: {offset + count}/{n} values", flush=True)
 
     for (codec, layout, r), t in totals.items():
         warmup = totals[codec, layout, -1]
@@ -65,19 +104,27 @@ def summarize(samples):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("build", type=Path, help="directory containing compare and neats")
     parser.add_argument("input", type=Path)
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
+    build = args.build.resolve()
+    for binary in ("compare", "neats"):
+        check((build / binary).is_file(), f"missing executable: {build / binary}")
     files = list(inputs(args.input, TABLE))
+    params = {}
     for name, file in files:
         check(file.stat().st_size == EXPECTED[name][0] * 8, f"expected complete sequence for {name}")
+        params[name] = neats_parameters(file, EXPECTED[name][1])
     out.mkdir(parents=True, exist_ok=False)
     with (out / "inputs.tsv").open("x") as dst:
         for name, file in files:
             print(name, name + ".bin", sep="\t", file=dst)
-    records = [row for name, file in files for row in measure(args.binary.resolve(), name, file)]
+    # Keep the original three-codec run intact. Run NeaTS A separately, one range at a time.
+    records = [row for name, file in files for row in measure(build / "compare", name, file)]
+    for name, file in files:
+        records.extend(measure(build / "neats", name, file, params[name]))
     samples = [row for row in records if row["round"] >= 0]
     write(out / "check.csv", [row for row in records if row["round"] < 0])
     write(out / "time.csv", samples)

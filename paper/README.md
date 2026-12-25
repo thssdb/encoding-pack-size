@@ -27,7 +27,7 @@ runs both transforms and the six search variants. Its timings are not paper resu
 | 13 | sweep: `means.csv`, `prune_rmq_vs_baselines.csv` | Ratio vs. compression time and changes relative to each baseline at 1024 |
 | 14 | search: `search.csv` | BP search-only times, incremental and total savings |
 | 15 | sweep: `per_dataset.csv` | Prune-RMQ at 1024: integer multiples, lower bounds and monotonicity |
-| 16 | layouts: `per_dataset.csv`, `means.csv` | Fixed vs. two searches within ALP, LeCo and TS2Diff |
+| 16 | layouts: `per_dataset.csv`, `means.csv` | Fixed vs. two searches within ALP, LeCo, TS2Diff and NeaTS (experiment A) |
 | 17 | system: `per_sequence.csv`, `means.csv` | TsFile Sprintz stream sizes and separate CPU and I/O times |
 
 ## Input contract
@@ -150,7 +150,7 @@ subset means, not paper-wide means.
 
 ## C++ comparisons
 
-Use a C++17 compiler for layouts. The system benchmark requires Linux,
+Use GCC with GNU C++17 and libstdc++ for layouts. The system benchmark requires Linux,
 CMake 3.x, a C++ toolchain, GoogleTest 1.12.1 and a filesystem supporting
 512-byte direct reads. The original builds used GCC 11.4. The build helper
 exports pinned Git objects to a **new** directory, applies the patches there
@@ -160,48 +160,105 @@ specified objects are needed.
 
 ### Figure 16
 
-Prepare all ten inputs with the [Table 2 commands](#input-contract) above.
-Run the following commands from the repository root.
+Figure 16 compares three bit-packing layouts within each of four compression
+algorithms. To redraw it from the [reported means](figure16/means.csv), use
+the Python packages in `requirements.txt` and run the following command from
+the repository root. Omit `--pptx-only` for PDF, EPS and PNG export with the
+[plotting tools](#plotting).
+
+```sh
+python3 -B paper/plot.py 16 --layouts paper/figure16 --out target/figure16-reference --pptx-only
+```
+
+#### NeaTS experiment A
+
+The single-process run covered all 1,005,215,073 integers in the ten Table 2
+sequences. It processed 981,660 pages and 1,034,220 model segments per layout.
+The table reports unweighted means across the ten datasets.
+
+| Layout | Compression ratio | Compression time (ns/point) | Ratio gain over Fixed |
+| --- | ---: | ---: | ---: |
+| Fixed | 6.7514 | 7203.71 | — |
+| Prune-Pow2 | 7.2158 | 7211.74 | 6.88% |
+| Prune-RMQ | 7.2497 | 7229.93 | 7.38% |
+
+Prune-RMQ improved the ratio on nine datasets. On CS, the extra metadata
+exceeded the payload savings. The reported time axis uses the same scale
+on both sides of the break. The plotter adjusts the break to new timings
+and uses a continuous axis if the groups overlap.
+
+#### Rerun the benchmark
+
+Prepare all ten files with the [Table 2 commands](#input-contract).
+Use a fresh build and output directory. The NeaTS pass took about 24 hours
+on a dual-socket AMD EPYC 7542 system with GCC 11.4. The NeaTS test checks
+all three layouts on each dataset's first and last pages and on six
+synthetic inputs.
 
 ```sh
 git clone https://github.com/cwida/ALP.git target/ALP
 git clone https://gitfront.io/r/Leco2023/Hk2zGFeQUSVw/Learn-to-Compress.git target/LeCo
-python3 -B paper/cpp/build.py layouts target/ALP target/LeCo target/layouts
-python3 -B paper/layouts.py target/layouts/compare target/table2 target/layout-run
+git clone https://github.com/and-gue/NeaTS.git target/NeaTS
+python3 -B paper/cpp/build.py layouts target/ALP target/LeCo target/NeaTS target/layouts
+python3 -B paper/test_layouts.py target/layouts target/table2
+python3 -B paper/layouts.py target/layouts target/table2 target/layout-run
 python3 -B paper/plot.py 16 --layouts target/layout-run --out target/figure16
 ```
 
-ALP uses `31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce`.
-LeCo uses `56dfc9015afe4d42e8e4ac3b8d67fd38d55700be`.
+[build.py](cpp/build.py) pins ALP to `31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce`,
+LeCo to `56dfc9015afe4d42e8e4ac3b8d67fd38d55700be` and
+[NeaTS to `2d804ff492e45222e841dc1a50904476fa64f4a0`](https://github.com/and-gue/NeaTS/tree/2d804ff492e45222e841dc1a50904476fa64f4a0).
 The LeCo patch prevents duplicate residual writes and fixes node cleanup.
+The helper extracts NeaTS model fitting and partitioning, adapts the syntax
+for C++17 and checks the resulting header against the measured version.
 [compare.cpp](cpp/compare.cpp) implements the TS2Diff transform.
 
-All three codecs process the complete sequences from all ten datasets
-(1,005,215,073 integers across 981,660 pages). Each page holds up to 1,024
-values. The benchmark processes consecutive batches of up to 32 pages.
-Each final partial page contributes only its actual values.
+#### Layouts and timing
 
-The inputs fit in int32. ALP represents them exactly as doubles and uses
-`e = f = 0` without sampling. It repeats the last value only in its internal
-vector buffer. Each page header retains the two eight-bit parameter fields.
-The benchmark checks both fields and verifies that ALP produces no exceptions.
+All four algorithms use the same [scalar packing kernel](cpp/packing.hpp).
+The comparison isolates the effect of changing the layout within each
+algorithm. Fixed (`Original` in the combined raw CSVs) uses one width per
+ALP vector, LeCo model segment, TS2Diff delta block or NeaTS model segment.
+For each nonzero-width unit, Prune-Pow2 considers powers of two up to the
+unit length. Prune-RMQ considers every size from one to the unit length.
+Both write `s - 1` in ten bits and record a width for each pack.
 
-All layouts share a scalar packing kernel to isolate the effect of the
-layout within each codec. Fixed (`Original` in the raw CSVs) uses one width
-per ALP vector, LeCo model segment or TS2Diff delta block. Both searches
-add a ten-bit pack size and per-pack widths to each nonzero-width unit.
-The benchmark checks transformed values, compares both searches with
-exhaustive search over their respective candidates and verifies every decode.
+- ALP represents the integers as double-precision values and sets `e = f = 0`
+  without sampling. It repeats the last value only in its internal vector
+  buffer. The benchmark verifies both eight-bit fields and checks that ALP
+  produces no exceptions.
+- [NeaTS A](cpp/neats.cpp) fits models independently on each page. For a
+  sequence with minimum `lo` and maximum `hi`, the width limit is
+  `cap = 1 + bit_length(hi - lo)`. The input shift is
+  `2^(cap - 1) - min(0, lo)`. All three layouts preserve segment boundaries,
+  coefficients and signed residuals. For a segment of width `b > 0`, each
+  residual is stored with an offset of `2^(b - 1)`. Zero-width segments
+  have no residual payload. This sequential format omits the random-access
+  index. Compressed sizes include headers, model parameters, pack metadata
+  and padding.
 
-Each batch has one checked warmup and five timed rounds. The driver sums
-the batches into 90 rows in `check.csv` and 450 rows in `time.csv`.
-For a dataset with `n` values, the ratio is `8 * n / total_compressed_bytes`.
-Sum the batch times for each round before taking the median of the five
-totals. Divide by `n` to obtain ns/point. The ten datasets in `per_dataset.csv`
-have equal weight in `means.csv`. Timings can vary across runs.
+The driver checks sequence lengths and hashes. It runs `compare` for ALP,
+LeCo and TS2Diff, then `neats` for experiment A. Each pass processes 69
+consecutive ranges, with only one single-threaded benchmark process active
+at a time. Each range has at most 16,777,216 values. Each batch holds up to
+32 pages of 1,024 values. Final partial pages retain their actual lengths.
 
-The plot command reads `means.csv` and writes `codec_layout` in editable
-PowerPoint, PDF, EPS and PNG formats.
+Each batch has one checked warmup and five timed rounds with rotating
+layout order. Warmup checks the transformed values and compares each
+search with exhaustive enumeration over its own candidates. Every round
+verifies lossless decoding. Encoding time includes preprocessing, model
+fitting and segmentation where applicable, pack size determination and
+serialization. File I/O, exhaustive enumeration and comparison with the
+original integers are outside the timer.
+
+The driver produces 120 warmups in `check.csv` and 600 measurements in
+`time.csv`. For each dataset and layout, compression ratio is
+`8 * n / total_compressed_bytes`. Sum all ranges for each round before
+taking the median of the five times and dividing by the point count `n`.
+The driver saves 120 rows in `per_dataset.csv`. Each of the 12 rows in
+`means.csv` averages one algorithm and layout over the ten datasets with
+equal weight. Compare the ratio and encoding time columns with the
+[figure data](figure16/means.csv). Timings depend on the system and load.
 
 ### Figure 17
 
