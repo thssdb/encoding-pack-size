@@ -2,9 +2,10 @@
 
 This repository contains the [Table 2 integer sequences](TestData/), the
 [experiments and reproduction guide](paper/README.md), and the
-[plotting entry point](paper/plot.py) for Figures 2, 3 and 10–17.
-The BP and Sprintz comparisons use Fixed (`s = 8`), Prune-Pow2, All and Prune-RMQ.
-Each search selects one pack size per page.
+[plotting entry point](paper/plot.py) for Figures 2, 3 and 10–16.
+The main BP experiments compare Fixed (`s = 8`), Prune-Pow2, All and Prune-RMQ.
+Figure 11(d) plots mean compression time against mean compression ratio.
+Figure 15 compares three layouts within each of five compression algorithms.
 
 ## Quick start
 
@@ -35,12 +36,18 @@ for each command when repeating a run.
   all ten benchmark inputs (8,041,720,584 bytes). See the [source table](paper/README.md#input-contract).
 - [Run the benchmarks](paper/README.md#in-memory-experiments), then
   [render the figures](paper/README.md#plotting) from the generated summaries.
-- [Figure 16](paper/README.md#figure-16) compares Fixed, Prune-Pow2 and
-  Prune-RMQ within ALP, LeCo, TS2Diff and NeaTS on all ten complete sequences.
-  ALP uses double-precision values with `e = f = 0`. NeaTS experiment A uses
-  offset residuals and runs one range at a time in a single process.
-  To redraw the figure from the [12 reported means](paper/figure16/means.csv)
-  without benchmarking, run
-  `python3 -B paper/plot.py 16 --layouts paper/figure16 --out target/figure16-reference --pptx-only`.
-- Figure 17 uses a [separate TsFile workload](paper/README.md#figure-17)
-  supplied by the user. Raw timings and rendered figures are generated locally.
+- [Figure 14](paper/figure14/per_dataset.csv) breaks down the pruning rates
+  of Prune-RMQ and Prune-Pow2 by rule. Each method uses its own candidate count.
+- [Figure 15](paper/README.md#figure-15) compares Fixed, Prune-Pow2 and
+  Prune-RMQ within Sprintz, ALP, LeCo, TS2Diff and NeaTS on all ten complete
+  sequences. Fixed uses one width per coding unit. ALP uses double-precision
+  values with `e = f = 0`. NeaTS experiment A uses offset residuals.
+- [Figure 16](paper/README.md#figure-16) measures TsFile on a separate workload
+  of 12 sequences with fixed `s = 1024` and per-page pack size determination.
+
+Redraw Figures 14 and 15 from the checked-in [pruning rates](paper/figure14/per_dataset.csv)
+and [15 layout means](paper/figure15/means.csv) without running the benchmarks:
+
+```sh
+python3 -B paper/plot.py 14 15 --sweep paper/figure14 --layouts paper/figure15 --out target/reported --pptx-only
+```

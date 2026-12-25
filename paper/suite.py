@@ -91,10 +91,16 @@ def summarize_sweep(label, cap, transform, n, batches):
                 for op in ("encode", "decode"):
                     times[key, op, int(row["repeat"])] += int(row[op + "_ns"]) / int(row[op + "_batches"])
     check(stats["ALL"]["compressed_bytes"] == stats["PRUNE_RMQ"]["compressed_bytes"], "unequal size")
+    # Each method's denominator includes only its own candidates, even on a short last page.
+    full, tail = divmod(n, cap)
+    expected = {"PRUNE_RMQ": n, "POWERS2_PRUNE": full * cap.bit_length() + tail.bit_length()}
     for key, method in NAMES.items():
         counts = stats[key]
         check(counts["n"] == n and counts["pages"] == (n + cap - 1) // cap, "missing pages")
+        check(counts["candidates"] == expected.get(key, 0), "incorrect candidate count")
         check(sum(counts[k] for k in COUNTS[:-1]) == counts["candidates"], "prune accounting")
+        if key == "POWERS2_PRUNE":
+            check(counts["prop4"] == counts["prop5"] == 0, "unexpected monotonicity pruning")
         unit = 100 / counts["candidates"] if counts["candidates"] else 0
         timing = {}
         for op in ("encode", "decode"):
@@ -110,15 +116,14 @@ def summarize_sweep(label, cap, transform, n, batches):
 def sweep(run, out, label, path, caps):
     result = []
     for cap in caps:
-        for tr in ("BP", "Sprintz"):
-            records = []
-            for part, file in parts(path, label):
-                name = f"{part}_{cap}_{tr}.csv"
-                fixed = out / ("fixed_" + name)
-                run("PaperCohortBenchmark", file, file.stat().st_size // 8, part, cap, tr == "Sprintz", out)
-                run("FixedModeBenchmark", file, part, cap, tr, 8, fixed)
-                records.append((read(out / name), read(fixed)))
-            result.extend(summarize_sweep(label, cap, tr, path.stat().st_size // 8, records))
+        records = []
+        for part, file in parts(path, label):
+            name = f"{part}_{cap}_BP.csv"
+            fixed = out / ("fixed_" + name)
+            run("PaperCohortBenchmark", file, file.stat().st_size // 8, part, cap, False, out)
+            run("FixedModeBenchmark", file, part, cap, "BP", 8, fixed)
+            records.append((read(out / name), read(fixed)))
+        result.extend(summarize_sweep(label, cap, "BP", path.stat().st_size // 8, records))
     return result
 
 
@@ -203,9 +208,10 @@ def main():
         write(out / "histogram.csv", histogram)
         pooled = Counter()
         for row in histogram:
-            pooled[row["transform"], (int(row["s"])-1)//16] += int(row["pages"])
-        write(out / "pooled.csv", [dict(transform=t, first=16*i+1, last=16*i+16, pages=pooled[t, i])
-                                   for t in ("BP", "Sprintz") for i in range(64)])
+            check(row["transform"] == "BP", "expected BP histogram")
+            pooled[(int(row["s"]) - 1) // 16] += int(row["pages"])
+        write(out / "pooled.csv", [dict(transform="BP", first=16*i+1, last=16*i+16, pages=pooled[i])
+                                   for i in range(64)])
     if performance:
         write(out / "per_dataset.csv", performance)
         averages = means(performance, ("capacity", "transform", "method"), METRICS)

@@ -43,7 +43,7 @@ class InputTests(unittest.TestCase):
                 inputs.verify(ordered[::-1], signature)
 
 
-def fixtures(root):
+def fixtures(root, transforms=("BP",)):
     for sub in FOLDERS.values():
         (root / sub).mkdir()
     dist = root / "distributions"
@@ -55,7 +55,6 @@ def fixtures(root):
             for s in range(1, 1025)
         ],
     )
-    transforms = ("BP", "Sprintz")
     write(
         dist / "histogram.csv",
         [dict(dataset=k, transform=t, s=3, pages=2) for k, t in product(TABLE, transforms)],
@@ -68,25 +67,25 @@ def fixtures(root):
         ],
     )
 
-    def metrics(c, t, m):
+    def metrics(c, t, m, dataset_index=0):
         i = list(NAMES.values()).index(m)
         return dict(
             capacity=c,
             transform=t,
             method=m,
-            ratio=3 + i,
+            ratio=3 + i + dataset_index,
             encode_ns_per_point=10 ** (i + 1),
             decode_ns_per_point=2 + i,
-            pruned_pct=60,
+            pruned_pct=30 if m == "Prune-Pow2" else 60,
             multiples_pct=10,
             bounds_pct=20,
-            monotonicity_pct=30,
+            monotonicity_pct=0 if m == "Prune-Pow2" else 30,
         )
 
     write(
         root / "sweep/per_dataset.csv",
         [
-            dict(dataset=k, **metrics(1024, t, m))
+            dict(dataset=k, **metrics(1024, t, m, TABLE.index(k)))
             for k, t, m in product(TABLE, transforms, NAMES.values())
         ],
     )
@@ -105,7 +104,7 @@ def fixtures(root):
         root / "layout-run/means.csv",
         [
             dict(codec=c, method=m, ratio=5, encode_ns_per_point=1000 if c == "NeaTS" else 20)
-            for c, m in product(("ALP", "LeCo", "TS2Diff", "NeaTS"),
+            for c, m in product(("Sprintz", "ALP", "LeCo", "TS2Diff", "NeaTS"),
                                 ("Fixed", "Prune-Pow2", "Prune-RMQ"))
         ],
     )
@@ -129,7 +128,7 @@ def fixtures(root):
 
 class PlotTests(unittest.TestCase):
     def test_all_figures(self):
-        self.assertEqual(list(FIGURES), [2, 3, *range(10, 18)])
+        self.assertEqual(list(FIGURES), [2, 3, *range(10, 17)])
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixtures(root)
@@ -142,21 +141,55 @@ class PlotTests(unittest.TestCase):
                     self.assertEqual(len(slides), 1)
                     elements = slides[0].shapes[0].shapes
                     self.assertGreater(len(elements), 20)
-                    if number == 14:
+                    if number == 13:
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
-                    if number == 16:
+                    if number == 15:
                         bars = [s.name for s in elements if s.name.startswith("NeaTS, ")]
                         self.assertEqual(len(bars), 9)
                         self.assertEqual(sum(name.endswith(" upper") for name in bars), 3)
                         self.assertEqual(sum(name.endswith(" lower") for name in bars), 3)
-                    if number == 15:
-                        self.assertTrue(any("Monotonicity" in s.name for s in elements))
+                    if number == 14:
+                        for method in ("Prune-Pow2", "Prune-RMQ"):
+                            tags = [s.name for s in elements if s.name.startswith(f"BP ({method})")]
+                            self.assertEqual(len(tags), (2 if method == "Prune-Pow2" else 3) * len(TABLE))
+                            self.assertEqual(any("Monotonicity" in tag for tag in tags), method == "Prune-RMQ")
+                    if number == 11:
+                        names = {s.name for s in elements}
+                        self.assertIn("(d) Ratio vs. time", names)
+                        self.assertIn("Fixed | ratio=7.5 | encode_ns_per_point=10.0", names)
+                        self.assertEqual(sum(" | ratio=" in name for name in names), 4)
 
-    def test_reported_figure16(self):
-        folder = Path(__file__).resolve().parent / "figure16"
+    def test_older_summaries_with_both_transforms(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixtures(root, transforms=("BP", "Sprintz"))
+            for number in (2, 10, 11, 12, 14):
+                with self.subTest(number=number):
+                    _, group, draw = FIGURES[number]
+                    deck = draw(root / FOLDERS[group])
+                    self.assertFalse(any("Sprintz" in s.name for s in deck.slides[0].shapes))
+
+    def test_reported_figure14(self):
+        folder = Path(__file__).resolve().parent / "figure14"
+        deck = charts.pruning(folder)
+        bars = {s.name: s for s in deck.slides[0].shapes if s.name.startswith("BP (")}
+        for row in read(folder / "per_dataset.csv"):
+            for group, key in (("Integer multiples", "multiples_pct"), ("Lower bounds", "bounds_pct"),
+                               ("Monotonicity", "monotonicity_pct")):
+                value = float(row[key])
+                tag = f"BP ({row['method']}) {row['dataset']} {group}: {value:.9f}%"
+                if value == 0:
+                    self.assertNotIn(tag, bars)
+                else:
+                    self.assertAlmostEqual(bars.pop(tag).height.pt / drawing.SCALE, 66 * value / 100,
+                                           places=4)
+        self.assertFalse(bars)
+
+    def test_reported_figure15(self):
+        folder = Path(__file__).resolve().parent / "figure15"
         deck = charts.layouts_figure(folder)
         labels = {s.text for s in deck.slides[0].shapes if s.has_text_frame}
-        self.assertTrue({"ALP", "LeCo", "TS2Diff", "NeaTS"} <= labels)
+        self.assertTrue({"Sprintz", "ALP", "LeCo", "TS2Diff", "NeaTS"} <= labels)
         self.assertTrue({"0", "120", "7180", "7210", "7240"} <= labels)
 
     def test_layout_axis_covers_new_timings(self):
@@ -169,7 +202,7 @@ class PlotTests(unittest.TestCase):
         times[-1] = [45., 50., 60.]
         self.assertIsNone(charts.layout_time_break(times))
 
-    def test_layout_requires_all_four_algorithms(self):
+    def test_layout_requires_all_five_algorithms(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixtures(root)

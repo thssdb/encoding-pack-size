@@ -20,11 +20,10 @@ FIGURES = {
     10: ("optimal_pack_size_per_dataset", "prepare", charts.histogram),
     11: ("pack_methods", "sweep", charts.comparison),
     12: ("bp_vary_page_size", "sweep", partial(charts.comparison, sweep=True)),
-    13: ("tradeoff", "sweep", charts.tradeoff),
-    14: ("bp_search_stacked", "search", charts.search),
-    15: ("pruning_rate", "sweep", charts.pruning),
-    16: ("codec_layout", "layouts", charts.layouts_figure),
-    17: ("system_compare", "system", charts.system),
+    13: ("bp_search_stacked", "search", charts.search),
+    14: ("pruning_rate", "sweep", charts.pruning),
+    15: ("codec_layout", "layouts", charts.layouts_figure),
+    16: ("system_compare", "system", charts.system),
 }
 
 
@@ -77,7 +76,7 @@ def export(out, decks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("figures", nargs="*", type=int, help="Default: 2 3 10 11 12 13 14 15 16 17")
+    parser.add_argument("figures", nargs="*", type=int, help="Default: 2 3 10 11 12 13 14 15 16")
     parser.add_argument("--root", type=Path, default=Path("target"))
     parser.add_argument("--out", type=Path, default=Path("target/figures"), help="New output directory")
     parser.add_argument("--pptx-only", action="store_true")

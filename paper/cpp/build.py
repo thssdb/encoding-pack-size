@@ -105,7 +105,8 @@ def main():
             compiler = [os.getenv("CXX", "g++"), "-std=gnu++17", "-O3", "-DNDEBUG",
                         "-march=native", "-ffp-contract=off"]
             run(*compiler, "-Iinclude", "-Iheaders", HERE / "compare.cpp", "-o", "compare", cwd=dest)
-            run(*compiler, "-I.", HERE / "neats.cpp", "-o", "neats", cwd=dest)
+            run(*compiler, "-iquote", ".", HERE / "neats.cpp", "-o", "neats", cwd=dest)
+            run(*compiler, HERE / "sprintz.cpp", "-o", "sprintz", cwd=dest)
     else:
         export(args.tsfile, TSFILE, "cpp", dest)
         adapt(dest, "TsFile")

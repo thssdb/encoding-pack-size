@@ -15,20 +15,19 @@ python3 -B paper/suite.py smoke target/paper-smoke
 
 The smoke test generates a constant page, a varying page and a short tail.
 It checks zero-width values, lossless encoding and exhaustive search, then
-runs both transforms and the six search variants. Its timings are not paper results.
+runs the BP sweep and the six search variants. Its timings are for testing only.
 
 | Figure | Command or file | Quantity |
 | --- | --- | --- |
 | 2 | prepare: `pooled.csv` | Pooled page counts in bins of 16 pack sizes |
 | 3 | prepare: `UK/uk_page5.csv` | Value, width and total bits. For panel (b), use sizes 3 times a power of two |
-| 10 | prepare: `histogram.csv` | Counts by dataset, transform and optimal size. Missing sizes have zero count |
-| 11 | sweep: `per_dataset.csv` | Compression ratio, encode and decode ns/point at capacity 1024 |
-| 12 | sweep: `means.csv` | Seven capacities, including pruning rates |
-| 13 | sweep: `means.csv`, `prune_rmq_vs_baselines.csv` | Ratio vs. compression time and changes relative to each baseline at 1024 |
-| 14 | search: `search.csv` | BP search-only times, incremental and total savings |
-| 15 | sweep: `per_dataset.csv` | Prune-RMQ at 1024: integer multiples, lower bounds and monotonicity |
-| 16 | layouts: `per_dataset.csv`, `means.csv` | Fixed vs. two searches within ALP, LeCo, TS2Diff and NeaTS (experiment A) |
-| 17 | system: `per_sequence.csv`, `means.csv` | TsFile Sprintz stream sizes and separate CPU and I/O times |
+| 10 | prepare: `histogram.csv` | Optimal BP sizes by dataset. Missing sizes have zero count |
+| 11 | sweep: `per_dataset.csv` | BP ratio, compression time and decompression time at capacity 1024. Panel (d) plots the ten-dataset means for each method |
+| 12 | sweep: `means.csv` | BP at seven page capacities, including the Prune-RMQ pruning rate |
+| 13 | search: `search.csv` | BP search time saved for all sizes and for powers of two |
+| 14 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
+| 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS (experiment A) |
+| 16 | system: `per_sequence.csv`, `means.csv` | TsFile Sprintz stream sizes and separate CPU and I/O times |
 
 ## Input contract
 
@@ -48,7 +47,7 @@ Each command streams the CSVs, checks point counts and hashes the recovered
 little-endian signed int64 values against [the input manifest](inputs.py).
 The first needs no permanent binary files. The second writes the same bytes
 into a new directory (about 7.49 GiB total). Use `--datasets UK ON` for a subset.
-Figure 16 uses all ten sequences in full, including each final partial page.
+Figure 15 uses all ten sequences in full, including each final partial page.
 Refer to each source for its attribution and usage terms.
 
 | Table 2 file | Source / field | Points |
@@ -73,17 +72,16 @@ python3 -B paper/suite.py search target/search --input target/table2
 ```
 
 For a short run add `--datasets UK` and, for the sweep, `--capacity 1024`.
-By default the sweep runs both BP and Sprintz at 128, 256, 512, 1024, 2048,
+By default the sweep runs BP at 128, 256, 512, 1024, 2048,
 4096 and 8192 values per page. The launcher is sequential. For controlled
 Linux timings, prefix each command with `nice -n 10 taskset -c CPU` using an
 idle physical core. The original measurements ran independent workers on
 separate cores. Do not compare absolute timings across hosts as if they
 were paired observations.
 
-* BP subtracts the page minimum. Sprintz additionally differences adjacent
-  shifted values and ZigZag encodes the deltas, leaving the first value unchanged.
-  This is a residual transform, not the entire upstream Sprintz implementation.
-  The shifted values and ZigZag codes must fit in a nonnegative Java long.
+* BP subtracts the page minimum. All four methods pack the same offsets.
+  Each offset must fit in a nonnegative Java long. The separate C++ layout
+  experiment includes Sprintz-style residual packing.
 * [SelectedPageSuite.java](java/SelectedPageSuite.java) implements the full
   candidate search and sparse table. Prune-RMQ keeps the first optimum
   encountered, initially the page length. [Pow2PruneRMQ.java](java/Pow2PruneRMQ.java)
@@ -93,18 +91,23 @@ were paired observations.
   flag, width-field size, widths and payload. A zero-width pack has no payload.
   Only the end of the page is padded to a byte. The sweep checks all page costs
   against exhaustive search over the appropriate candidate set, verifies byte
-  counts and decodes every page. Each skipped candidate is charged once.
+  counts and decodes every page. For Figure 14, each skipped candidate counts
+  only toward the first rule that eliminates it. Divide each rule's count by
+  the total candidates for that dataset and method. A page of length `n`
+  contributes `n` candidates to Prune-RMQ and `floor(log2(n)) + 1` to
+  Prune-Pow2, including the last partial page.
 * [PaperCohortBenchmark.java](java/PaperCohortBenchmark.java) retains two
   timing controls: unpruned powers of two and fixed min(1024, capacity).
   Neither is reported as Fixed. [FixedModeBenchmark.java](java/FixedModeBenchmark.java)
-  measures **s = 8** separately for every dataset, capacity and transform.
+  measures **s = 8** separately for every dataset and page capacity.
 * Timings use five rounds after warming each method and phase for at least
   three passes and 200 ms. Raw times are divided by batch counts. Large inputs
   are split into page-aligned parts of 4,194,304 values. Sum times per round
   across parts before taking the dataset median. Sum bytes before computing
   original bytes / compressed bytes. The final means give each dataset equal
-  weight. The comparison table uses ratios of these means. A negative time
-  saving indicates a slowdown.
+  weight. Figure 11(d) plots these means with a logarithmic time axis.
+  The file `prune_rmq_vs_baselines.csv` uses ratios of means. A negative
+  time saving indicates a slowdown.
 * [SearchAblation.java](java/SearchAblation.java) starts from shifted BP values
   and times width computation, index construction and selection, not packing.
   Both power-of-two variants cache widths. The stacked contributions are
@@ -118,15 +121,15 @@ the summaries listed above. It does not fetch measurements or rerun benchmarks.
 For example, after running the three in-memory experiments on all ten inputs:
 
 ```sh
-python3 -B paper/plot.py 2 3 10 11 12 13 14 15 --out target/in-memory-figures
+python3 -B paper/plot.py 2 3 10 11 12 13 14 --out target/in-memory-figures
 ```
 
-After the C++ runs below, render Figures 16 and 17, or omit the numbers to
-render all ten figures. Supply the same system output directory used for the
+After the C++ runs below, render Figures 15 and 16, or omit the numbers to
+render all nine figures. Supply the same system output directory used for the
 TsFile run.
 
 ```sh
-python3 -B paper/plot.py 16 17 --system /path/to/new-nvme-output --out target/cpp-figures
+python3 -B paper/plot.py 15 16 --system /path/to/new-nvme-output --out target/cpp-figures
 python3 -B paper/plot.py --system /path/to/new-nvme-output --out target/all-figures
 ```
 
@@ -148,6 +151,26 @@ subset means, not paper-wide means.
   `python3 -B paper/plot.py 2 --prepare target/paper-smoke --out target/synthetic-figure --pptx-only`.
   This exercises the plot pipeline, not the paper distribution.
 
+### Figure 14
+
+The [20 reported bars](figure14/per_dataset.csv) contain percentages for
+both methods across the ten datasets. Recreate the chart directly with
+
+```sh
+python3 -B paper/plot.py 14 --sweep paper/figure14 --out target/figure14-reference --pptx-only
+```
+
+| Candidate set | Integer multiples | Lower bounds | Monotonicity | Total pruned |
+| --- | ---: | ---: | ---: | ---: |
+| Prune-RMQ | 24.06% | 39.27% | 9.49% | 72.82% |
+| Prune-Pow2 | 45.35% | 5.10% | — | 50.45% |
+
+Each entry averages the ten dataset percentages with equal weight.
+The three groups correspond to Proposition 1, Propositions 2–3 and
+Propositions 4–5. Prune-Pow2 uses only the first two groups. Every larger
+power of two is a multiple of the current candidate, so Proposition 1 can
+eliminate all remaining sizes at once.
+
 ## C++ comparisons
 
 Use GCC with GNU C++17 and libstdc++ for layouts. The system benchmark requires Linux,
@@ -158,17 +181,38 @@ and verifies the adapted source hashes. It never checks out a branch in the
 supplied repositories. Full clones or local repositories containing the
 specified objects are needed.
 
-### Figure 16
+### Figure 15
 
-Figure 16 compares three bit-packing layouts within each of four compression
-algorithms. To redraw it from the [reported means](figure16/means.csv), use
+Figure 15 compares three bit-packing layouts within each of five compression
+algorithms. To redraw it from the [reported means](figure15/means.csv), use
 the Python packages in `requirements.txt` and run the following command from
 the repository root. Omit `--pptx-only` for PDF, EPS and PNG export with the
 [plotting tools](#plotting).
 
 ```sh
-python3 -B paper/plot.py 16 --layouts paper/figure16 --out target/figure16-reference --pptx-only
+python3 -B paper/plot.py 15 --layouts paper/figure15 --out target/figure15-reference --pptx-only
 ```
+
+#### Sprintz residual packing
+
+The [Sprintz adapter](cpp/sprintz.cpp) uses the same scalar C++ kernel as
+the other four groups. It stores a 64-bit minimum and an 8-bit maximum code
+width per page. The first code is the offset from the minimum. The remaining
+codes are ZigZag first differences. The caller supplies the page length and
+layout. Fixed uses one width across the page of up to 1,024 integers.
+The two searches each determine one pack size per nonzero-width page.
+Compression time covers the residual transform, any search and packing.
+Decompression time covers unpacking and the inverse transform.
+
+| Layout | Compression ratio | Compression (ns/point) | Decompression (ns/point) | Ratio gain over Fixed |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 5.8922 | 7.36 | 7.00 | — |
+| Prune-Pow2 | 8.6863 | 19.27 | 9.26 | 47.42% |
+| Prune-RMQ | 8.7355 | 32.66 | 9.46 | 48.26% |
+
+Both searches improved the ratio on all ten sequences. The Prune-RMQ gains
+ranged from 6.86% on RF to 78.48% on ON. The percentages in the table compare
+the mean ratios across datasets.
 
 #### NeaTS experiment A
 
@@ -191,9 +235,9 @@ and uses a continuous axis if the groups overlap.
 
 Prepare all ten files with the [Table 2 commands](#input-contract).
 Use a fresh build and output directory. The NeaTS pass took about 24 hours
-on a dual-socket AMD EPYC 7542 system with GCC 11.4. The NeaTS test checks
-all three layouts on each dataset's first and last pages and on six
-synthetic inputs.
+on a dual-socket AMD EPYC 7542 system with GCC 11.4. The adapter tests
+check all three layouts on the first and last pages of each dataset.
+They also cover eight synthetic Sprintz inputs and six NeaTS inputs.
 
 ```sh
 git clone https://github.com/cwida/ALP.git target/ALP
@@ -202,7 +246,7 @@ git clone https://github.com/and-gue/NeaTS.git target/NeaTS
 python3 -B paper/cpp/build.py layouts target/ALP target/LeCo target/NeaTS target/layouts
 python3 -B paper/test_layouts.py target/layouts target/table2
 python3 -B paper/layouts.py target/layouts target/table2 target/layout-run
-python3 -B paper/plot.py 16 --layouts target/layout-run --out target/figure16
+python3 -B paper/plot.py 15 --layouts target/layout-run --out target/figure15
 ```
 
 [build.py](cpp/build.py) pins ALP to `31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce`,
@@ -215,10 +259,10 @@ for C++17 and checks the resulting header against the measured version.
 
 #### Layouts and timing
 
-All four algorithms use the same [scalar packing kernel](cpp/packing.hpp).
+All five algorithms use the same [scalar packing kernel](cpp/packing.hpp).
 The comparison isolates the effect of changing the layout within each
 algorithm. Fixed (`Original` in the combined raw CSVs) uses one width per
-ALP vector, LeCo model segment, TS2Diff delta block or NeaTS model segment.
+Sprintz page, ALP vector, LeCo model segment, TS2Diff delta block or NeaTS model segment.
 For each nonzero-width unit, Prune-Pow2 considers powers of two up to the
 unit length. Prune-RMQ considers every size from one to the unit length.
 Both write `s - 1` in ten bits and record a width for each pack.
@@ -238,7 +282,9 @@ Both write `s - 1` in ten bits and record a width for each pack.
   and padding.
 
 The driver checks sequence lengths and hashes. It runs `compare` for ALP,
-LeCo and TS2Diff, then `neats` for experiment A. Each pass processes 69
+LeCo and TS2Diff, then `neats` for experiment A and finally `sprintz`.
+A single invocation of `sprintz time` processes all ten sequences and writes
+the range counters to `sprintz-ranges.csv`. Each pass processes 69
 consecutive ranges, with only one single-threaded benchmark process active
 at a time. Each range has at most 16,777,216 values. Each batch holds up to
 32 pages of 1,024 values. Final partial pages retain their actual lengths.
@@ -251,16 +297,16 @@ fitting and segmentation where applicable, pack size determination and
 serialization. File I/O, exhaustive enumeration and comparison with the
 original integers are outside the timer.
 
-The driver produces 120 warmups in `check.csv` and 600 measurements in
+The driver produces 150 warmup summaries in `check.csv` and 750 measurements in
 `time.csv`. For each dataset and layout, compression ratio is
 `8 * n / total_compressed_bytes`. Sum all ranges for each round before
 taking the median of the five times and dividing by the point count `n`.
-The driver saves 120 rows in `per_dataset.csv`. Each of the 12 rows in
+The driver saves 150 rows in `per_dataset.csv`. Each of the 15 rows in
 `means.csv` averages one algorithm and layout over the ten datasets with
 equal weight. Compare the ratio and encoding time columns with the
-[figure data](figure16/means.csv). Timings depend on the system and load.
+[figure data](figure15/means.csv). Timings depend on the system and load.
 
-### Figure 17
+### Figure 16
 
 Supply **a separate directory** with the following complete sequences.
 The counts below precede the two-copy expansion inside the benchmark.

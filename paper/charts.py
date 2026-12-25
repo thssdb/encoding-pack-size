@@ -1,6 +1,7 @@
 """Draw the paper's experimental figures from the benchmark summaries."""
 
 from itertools import product
+from statistics import mean
 from math import ceil, floor, isclose, isfinite, log, log10
 
 import numpy as np
@@ -15,12 +16,12 @@ from common import TABLE, check, read
 from suite import CAPS, NAMES
 
 FONT, TICK = 8.05, 7.5
-TRANSFORMS = ("BP", "Sprintz")
 METHODS = tuple(NAMES.values())
-COLORS = {
-    "BP": ("#1f77b4", "#7f7f7f", "#ff7f0e", "#d62728"),
-    "Sprintz": ("#9467bd", "#505050", "#8c564b", "#e377c2"),
-}
+COLORS = ("#1f77b4", "#7f7f7f", "#ff7f0e", "#d62728")
+
+
+def bp_rows(folder, filename):
+    return [row for row in read(folder / filename) if row["transform"] == "BP"]
 
 
 def indexed(rows, fields, *axes):
@@ -70,6 +71,7 @@ def bar(x, top, w, h, color, index, name):
             continue
         xa, xb = (a, b) if index == 1 else (w - a, w - b)
         art.line(x + xa, top + d - a, x + xb, top + d - b, "20272B", 0.17 if w < 3 else 0.27)
+    return shape
 
 
 def panel_title(x, y, title):
@@ -113,29 +115,28 @@ def exponent(x, y, base, power, size=TICK):
     run._r.get_or_add_rPr().set("baseline", "30000")
 
 
-def marker(cx, cy, color, index):
+def marker(cx, cy, color, index, name):
     kind = [MSO_SHAPE.OVAL, MSO_SHAPE.ISOSCELES_TRIANGLE, MSO_SHAPE.DIAMOND, MSO_SHAPE.STAR_5_POINT][
         index
     ]
     r = 2.85 if index == 3 else 2.15
     obj = art.shapes.add_shape(kind, art.pt(cx - r), art.pt(cy - r), art.pt(2 * r), art.pt(2 * r))
+    obj.name = name
     obj.fill.solid()
     obj.fill.fore_color.rgb = RGBColor.from_string(color[1:])
     obj.line.fill.background()
 
 
 def method_legend(points=False):
-    for j, tr in enumerate(TRANSFORMS):
-        y = 5.5 + j * 9
-        for k, x in enumerate((24, 72.1, 137.3, 179.3)):
-            name = tr + f" ({METHODS[k]})"
-            color = COLORS[tr][k]
-            if points:
-                marker(x + 3.3, y, color, k)
-            else:
-                bar(x, y - 2.2, 6.6, 4.4, color, k % 2, name)
-            label(x + 7.9 + 29, y, name, size=6.3, w=58)
-            art.shapes[-1].text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
+    positions = (16.75, 63.75, 128, 168.25) if points else (24, 72.1, 137.3, 179.3)
+    for k, (x, method) in enumerate(zip(positions, METHODS)):
+        name = f"BP ({method})"
+        bar(x, 3.3, 6.6, 4.4, COLORS[k], k % 2, name)
+        if points:
+            marker(x + 10.625, 5.5, COLORS[k], k, name)
+        left = x + (15 if points else 7.9)
+        label(left + 24.5, 5.5, name, size=6.3, w=49)
+        art.shapes[-1].text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
 
 
 def dataset_tick(x, bottom, text):
@@ -153,68 +154,45 @@ def log_axis(left, top, h, y, ylabel, low, high):
 
 def frequency(folder):
     bins = tuple(range(1, 1025, 16))
-    data = indexed(read(folder / "pooled.csv"), ("transform", "first"), TRANSFORMS, map(str, bins))
-    deck = new(240, 92)
-    top, bottom = 15, 67.5
-    art.label(5.5, (top + bottom) / 2, 60, "Frequency", angle=270)
-    totals = []
-    for j, tr in enumerate(TRANSFORMS):
-        rows = [data[tr, str(i)] for i in bins]
-        centers = [s + 7.5 for s in bins]
-        frequencies = [int(r["pages"]) for r in rows]
-        check(all(int(r["last"]) == s + 15 for r, s in zip(rows, bins)), "Unexpected pooled bin")
-        totals.append(sum(frequencies))
-        check(min(frequencies) >= 0 and totals[j] > 0, "Invalid page counts")
-        left = 26 + 109.75 * j
-        width = 90
+    data = indexed(bp_rows(folder, "pooled.csv"), ("first",), map(str, bins))
+    rows = [data[str(i),] for i in bins]
+    frequencies = [int(r["pages"]) for r in rows]
+    total = sum(frequencies)
+    check(all(int(r["last"]) == first + 15 for first, r in zip(bins, rows)), "Unexpected pooled bin")
+    check(min(frequencies) >= 0 and total > 0, "Invalid page counts")
+    deck = new(239, 82.25)
+    left, width, top, bottom = 29, 199.8, 5.25, 57.75
 
-        def x(s):
-            return left + (s + 12) * width / 1072
+    def x(s):
+        return left + (s + 12) * width / 1072
 
-        def y(n):
-            return bottom - (bottom - top) * log(n / 0.8) / log(totals[j] * 1.1 / 0.8)
+    def y(n):
+        return bottom - (bottom - top) * log(n / 0.8) / log(total * 1.1 / 0.8)
 
-        art.label(left + width / 2, 6, 114, f"({chr(97+j)}) Optimal pack sizes ({tr})")
-        art.label(left + width / 2, bottom + 18, 90, "Pack size *s*")
-        for tick in (0, 256, 512, 768, 1024):
-            art.line(x(tick), bottom, x(tick), bottom + 1.5, weight=0.3)
-            art.label(x(tick), bottom + 6, 19, str(tick))
-        max_power = int(log10(totals[j] * 1.1))
-        for power in range(max_power + 1):
-            for k in range(1, 10):
-                pos = y(k * 10**power)
-                if pos >= top:
-                    art.line(left - (1.5 if k == 1 else 0.7), pos, left, pos, weight=0.25)
-            if j == 0 and (max_power <= 4 or power % 2 == 0):
-                art.label(left - 9, y(10**power), 15, "10")
-                para = art.shapes[-1].text_frame.paragraphs[0]
-                exponent = para.add_run()
-                exponent.text = str(power)
-                exponent.font.name = "Times New Roman"
-                exponent.font.size = art.pt(art.FONT)
-                exponent.font.color.rgb = RGBColor.from_string(art.INK)
-                exponent._r.get_or_add_rPr().set("baseline", "30000")
-        for center, freq in zip(centers, frequencies):
-            if not freq:
-                continue
-            w = 16 * 0.85 * width / 1072
-            x0, y0 = x(center) - w / 2, y(freq)
-            bar = art.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE, art.pt(x0), art.pt(y0), art.pt(w), art.pt(bottom - y0)
-            )
-            bar.name = f"{tr} {center-7.5:g}-{center+7.5:g}: {freq}"
-            bar.fill.solid()
-            bar.fill.fore_color.rgb = RGBColor.from_string(COLORS[tr][0][1:])
-            art.stroke(bar, "333333", 0.09)
-            # Keep both hatch directions as vector strokes in the EPS export.
-            for i in range(int((bottom - y0) / 3)):
-                y1 = y0 + 0.3 + i * 3
-                art.line(x0 + w * j, y1, x0 + w * (1 - j), y1 + w, "333333", 0.14)
-        for edge in (left, left + width):
-            art.line(edge, top, edge, bottom, weight=0.28)
-        for edge in (top, bottom):
-            art.line(left, edge, left + width, edge, weight=0.28)
-    check(totals[0] == totals[1], "BP and Sprintz page counts differ")
+    art.label(8.5, (top + bottom) / 2, 60, "Frequency", angle=270)
+    art.label(left + width / 2, bottom + 18, 90, "Pack size *s*")
+    for tick in (0, 256, 512, 768, 1024):
+        line(x(tick), bottom, x(tick), bottom + 1.5, weight=0.3)
+        art.label(x(tick), bottom + 6, 19, str(tick))
+    max_power = floor(log10(total * 1.1))
+    for power in range(max_power + 1):
+        for k in range(1, 10):
+            pos = y(k * 10**power)
+            if pos >= top:
+                line(left - (1.5 if k == 1 else 0.7), pos, left, pos, weight=0.25)
+        if max_power <= 4 or power % 2 == 0:
+            exponent(left - 9, y(10**power), 10, power, art.FONT)
+    w = 16 * 0.85 * width / 1072
+    for start, freq in zip(bins, frequencies):
+        if not freq:
+            continue
+        x0, y0 = x(start + 7.5) - w / 2, y(freq)
+        rect(x0, y0, w, bottom - y0, COLORS[0], f"BP {start}-{start+15}: {freq}")
+        art.stroke(art.shapes[-1], "333333", 0.09)
+        for i in range(int((bottom - y0) / 3)):
+            y1 = y0 + 0.3 + i * 3
+            line(x0, y1, x0 + w, min(bottom, y1 + w / 2.22), "333333", 0.14)
+    frame(left, top, width, bottom - top)
     return deck
 
 
@@ -283,32 +261,23 @@ def cost(folder):
 
 
 def histogram(folder):
-    counts = {(key, tr): {} for key in TABLE for tr in TRANSFORMS}
-    for row in read(folder / "histogram.csv"):
-        key = (row["dataset"], row["transform"])
-        s, n = int(row["s"]), int(row["pages"])
-        check(
-            key in counts and 1 <= s <= 1024 and n >= 0 and s not in counts[key],
-            f"Invalid bin {key} {s}",
-        )
+    counts = {key: {} for key in TABLE}
+    for row in bp_rows(folder, "histogram.csv"):
+        key, s, n = row["dataset"], int(row["s"]), int(row["pages"])
+        check(key in counts and 1 <= s <= 1024 and n >= 0 and s not in counts[key],
+              f"Invalid bin {key} {s}")
         counts[key][s] = n
-    for key in TABLE:
-        sizes = {sum(counts[key, tr].values()) for tr in TRANSFORMS}
-        check(len(sizes) == 1 and min(sizes) > 0, f"Missing or inconsistent pages for {key}")
     frequencies = {}
     for key, buckets in counts.items():
         total = sum(buckets.values())
+        check(total > 0, f"Missing pages for {key}")
         frequencies[key] = {s: 100 * n / total for s, n in buckets.items() if n}
     baseline = 0.4 * min(min(freq.values()) for freq in frequencies.values())
-    deck = new(248, 428)
+    deck = new(248, 416.5)
     art.shapes.turbo_add_enabled = True
-    for j, tr in enumerate(TRANSFORMS):
-        x = 86 + 40 * j
-        bar(x, 3, 13, 6, COLORS[tr][0], j, tr)
-        label(x + (22 if j == 0 else 27), 6, tr, size=FONT, w=30)
     width, h = 90, 48
     for k, title in enumerate(TABLE):
-        left, top = 27 + 124 * (k % 2), 26 + 83 * (k // 2)
+        left, top = 27 + 124 * (k % 2), 14.5 + 83 * (k // 2)
         bottom = top + h
 
         def x(v):
@@ -333,36 +302,35 @@ def histogram(folder):
             else:
                 label(left - 9.3, pos, str(10**p), size=7.1, w=13, right=True)
         il, it, iw, ih = left + 0.27 * width, top + 0.05 * h, 0.58 * width, 0.40 * h
-        for j, tr in enumerate(TRANSFORMS):
-            color = COLORS[tr][0]
-            values = frequencies[title, tr]
-            for start in range(1, 1025, 16):
-                end = start + 15
-                pct = sum(values.get(s, 0) for s in range(start, end + 1))
-                if not pct:
-                    continue
-                center = (start + end) / 2 + (j - 0.5) * 16 * 0.9 * 0.40
+        color = COLORS[0]
+        values = frequencies[title]
+        for start in range(1, 1025, 16):
+            end = start + 15
+            pct = sum(values.get(s, 0) for s in range(start, end + 1))
+            if not pct:
+                continue
+            center = (start + end) / 2
+            rect(
+                x(center - 16 * 0.9 * 0.31),
+                y(pct),
+                16 * 0.9 * 0.612 * width / 1072,
+                bottom - y(pct),
+                color,
+                f"{title} BP {start}-{end}: {pct:g}%",
+            )
+            art.stroke(art.shapes[-1], "333333", 0.07)
+        for s, pct in values.items():
+            if s <= 32:
+                bh = pct / 100 * ih
                 rect(
-                    x(center - 16 * 0.9 * 0.17),
-                    y(pct),
-                    16 * 0.9 * 0.34 * width / 1072,
-                    bottom - y(pct),
+                    il + iw * (s - 0.8) / 32.2,
+                    it + ih - bh,
+                    iw * 0.792 / 32.2,
+                    bh,
                     color,
-                    f"{title} {tr} {start}-{end}: {pct:g}%",
+                    f"{title} BP s={s}: {pct:g}%",
                 )
-                art.stroke(art.shapes[-1], "333333", 0.07)
-            for s, pct in values.items():
-                if s <= 32:
-                    bh = pct / 100 * ih
-                    rect(
-                        il + iw * (s + (j - 1) * 0.44 - 0.4) / 32.2,
-                        it + ih - bh,
-                        iw * 0.44 / 32.2,
-                        bh,
-                        color,
-                        f"{title} {tr} s={s}: {pct:g}%",
-                    )
-                    art.shapes[-1].line.fill.background()
+                art.shapes[-1].line.fill.background()
         frame(left, top, width, h)
         frame(il, it, iw, ih)
         for v in (1, 8, 16, 32):
@@ -376,37 +344,41 @@ def histogram(folder):
     return deck
 
 
-def sweep_rows(folder, by_capacity=False):
+def sweep_rows(folder, by_capacity=False, methods=METHODS):
     if by_capacity:
-        rows = read(folder / "means.csv")
+        rows = bp_rows(folder, "means.csv")
         keys = tuple(str(c) for c in sorted(CAPS))
-        return indexed(rows, ("capacity", "transform", "method"), keys, TRANSFORMS, METHODS)
-    rows = [r for r in read(folder / "per_dataset.csv") if int(r["capacity"]) == 1024]
-    return indexed(rows, ("dataset", "transform", "method"), TABLE, TRANSFORMS, METHODS)
+        field = "capacity"
+    else:
+        rows = [r for r in bp_rows(folder, "per_dataset.csv") if int(r["capacity"]) == 1024]
+        keys = TABLE
+        field = "dataset"
+    return indexed([r for r in rows if r["method"] in methods], (field, "method"), keys, methods)
 
 
 def comparison(folder, sweep=False):
     data = sweep_rows(folder, sweep)
     keys = {str(2**p): p for p in range(7, 14)} if sweep else {k: k for k in TABLE}
-    deck = new(248, 367 if sweep else 307)
+    deck = new(248, 186.75 if sweep else 203)
     art.shapes.turbo_add_enabled = True
-    method_legend()
+    method_legend(points=not sweep)
     axes = [
-        ("ratio", "compression ratio", "Compression ratio", [0, 5, 10] if sweep else [0, 10, 20, 30]),
-        ("encode_ns_per_point", "compression time", "Time (ns/point)", [2, 3, 4] if sweep else [2, 3]),
+        ("ratio", "Compression ratio", "Compression ratio", [0, 5, 10] if sweep else [0, 10, 20, 30]),
+        ("encode_ns_per_point", "Compression time", "Time (ns/point)", [2, 3, 4] if sweep else [2, 3]),
         (
             "decode_ns_per_point",
-            "decompression time",
+            "Decompression time",
             "Time (ns/point)",
             [0, 10, 20] if sweep else [0, 20, 40],
         ),
     ]
     if sweep:
-        axes.append(("pruned_pct", "pruning rate", "Pruning rate (%)", [0, 50, 100]))
+        axes.append(("pruned_pct", "Pruning rate", "Pruning rate (%)", [0, 50, 100]))
     w, h = 94, 48 if sweep else 54
     dx = w / (len(keys) + 0.3)
     for i, (metric, subtitle, ylabel, ticks) in enumerate(axes):
-        top = 34 + i * (86 if sweep else 94)
+        top = (25.25 if sweep else 26) + (i // 2) * (86 if sweep else 94)
+        left = 26 + (i % 2) * 123
         bottom = top + h
         values = [number(row, metric) for row in data.values()]
         check(min(values) >= 0 and (i == 3 or min(values) > 0), f"Invalid {metric}")
@@ -415,6 +387,9 @@ def comparison(folder, sweep=False):
             if i == 1
             else (0, 100 if i == 3 else max(values) * 1.12)
         )
+        if i == 2:
+            # Keep the published decoding scales when a new run fits inside them.
+            high = max(high, 27.3 if sweep else 42.1)
         if i in (0, 2) and not 0.55 * high <= max(ticks) <= high:
             step = spacing(high)
             ticks = [j * step for j in range(floor(high / step) + 1)]
@@ -424,80 +399,71 @@ def comparison(folder, sweep=False):
                 return bottom - h * log10(v / low) / log10(high / low)
             return bottom - h * v / high
 
-        for j, tr in enumerate(TRANSFORMS):
-            left = 26 + 123 * j
-            panel_title(left + w / 2, top - 7.5, f"({chr(97+2*i+j)}) {tr}: {subtitle}")
-            if i == 1:
-                log_axis(left, top, h, y, ylabel, low, high)
+        panel_title(left + w / 2, top - 7.5, f"({chr(97+i)}) {subtitle}")
+        if i == 1:
+            log_axis(left, top, h, y, ylabel, low, high)
+        else:
+            y_axis(left, top, h, ticks, y, ylabel)
+        for t, (key, name) in enumerate(keys.items()):
+            center = left + (0.65 + t) * dx
+            if sweep:
+                line(center, bottom, center, bottom + 1.2, weight=0.3)
+                exponent(center, bottom + 6.8, 2, name)
             else:
-                y_axis(left, top, h, ticks, y, ylabel)
-            for t, (key, name) in enumerate(keys.items()):
-                center = left + (0.65 + t) * dx
-                if sweep:
-                    line(center, bottom, center, bottom + 1.2, weight=0.3)
-                    exponent(center, bottom + 6.8, 2, name)
-                else:
-                    dataset_tick(center, bottom, name)
-                for k in [3] if i == 3 else range(4):
-                    v = number(data[key, tr, METHODS[k]], metric)
-                    width = dx * (0.55 if i == 3 else 0.18)
-                    x = center - width / 2 + (0 if i == 3 else (k - 1.5) * 0.20 * dx)
-                    bar(
-                        x,
-                        y(v),
-                        width,
-                        bottom - y(v),
-                        COLORS[tr][k],
-                        k % 2,
-                        f"{tr} ({METHODS[k]}) {key} {metric}: {v}",
-                    )
-            frame(left, top, w, h)
-            label(
-                left + w / 2,
-                bottom + (17 if sweep else 22),
-                "Page size *n*" if sweep else "Dataset",
-                size=FONT,
-            )
+                dataset_tick(center, bottom, name)
+            for k in [3] if i == 3 else range(4):
+                v = number(data[key, METHODS[k]], metric)
+                width = dx * (0.55 if i == 3 else 0.18)
+                x = center - width / 2 + (0 if i == 3 else (k - 1.5) * 0.20 * dx)
+                bar(
+                    x,
+                    y(v),
+                    width,
+                    bottom - y(v),
+                    COLORS[k],
+                    k % 2,
+                    f"BP ({METHODS[k]}) {key} {metric}: {v}",
+                )
+        frame(left, top, w, h)
+        label(
+            left + w / 2,
+            bottom + (17 if sweep else 22),
+            "Page size *n*" if sweep else "Dataset",
+            size=FONT,
+        )
+    if not sweep:
+        tradeoff_panel(data, left=149, top=120, w=w, h=h)
     return deck
 
 
-def tradeoff(folder):
-    rows = [r for r in read(folder / "means.csv") if int(r["capacity"]) == 1024]
-    indexed(rows, ("transform", "method"), TRANSFORMS, METHODS)
-    deck = new(248, 141)
-    method_legend(points=True)
-    times = [number(r, "encode_ns_per_point") for r in rows]
-    check(min(times) > 0, "Non-positive encode time")
+def tradeoff_panel(data, left, top, w, h):
+    # First compute each method's unweighted means over the ten datasets.
+    def averages(metric):
+        return [mean(number(data[key, method], metric) for key in TABLE) for method in METHODS]
+
+    ratios, times = averages("ratio"), averages("encode_ns_per_point")
+    margin = max(0.03, 0.12 * (max(ratios) - min(ratios)))
+    start, end = min(ratios) - margin, max(ratios) + margin
     low, high = min(times) * 0.75, max(times) * 1.3
-    top, h, w = 37, 79, 92
     bottom = top + h
+
+    def x(v):
+        return left + w * (v - start) / (end - start)
 
     def y(v):
         return bottom - h * log10(v / low) / log10(high / low)
 
-    for j, tr in enumerate(TRANSFORMS):
-        left = 26 + 123 * j
-        series = [r for r in rows if r["transform"] == tr]
-        xs = [number(r, "ratio") for r in series]
-        margin = max(0.03, 0.12 * (max(xs) - min(xs)))
-
-        def x(v):
-            return left + w * (v - min(xs) + margin) / (max(xs) - min(xs) + 2 * margin)
-
-        panel_title(left + w / 2, top - 7.5, f"({chr(97+j)}) {tr}")
-        log_axis(left, top, h, y, "Compression time (ns/point)", low, high)
-        start, end = min(xs) - margin, max(xs) + margin
-        step = spacing(end - start)
-        for i in range(ceil(start / step), floor(end / step) + 1):
-            tick = i * step
-            line(x(tick), bottom, x(tick), bottom + 1.2, weight=0.3)
-            label(x(tick), bottom + 6.5, f"{tick:.4g}", size=TICK, w=18)
-        for r, v in zip(series, xs):
-            k = METHODS.index(r["method"])
-            marker(x(v), y(number(r, "encode_ns_per_point")), COLORS[tr][k], k)
-        label(left + w / 2, bottom + 17, "compression ratio", size=FONT)
-        frame(left, top, w, h)
-    return deck
+    panel_title(left + w / 2, top - 7.5, "(d) Ratio vs. time")
+    log_axis(left, top, h, y, "Time (ns/point)", low, high)
+    step = spacing(end - start)
+    for i in range(ceil(start / step), floor(end / step) + 1):
+        tick = i * step
+        line(x(tick), bottom, x(tick), bottom + 1.2, weight=0.3)
+        label(x(tick), bottom + 6.5, f"{tick:.2f}", size=TICK, w=18)
+    for k, (method, ratio, time) in enumerate(zip(METHODS, ratios, times)):
+        marker(x(ratio), y(time), COLORS[k], k, f"{method} | ratio={ratio} | encode_ns_per_point={time}")
+    label(left + w / 2, bottom + 22, "Compression ratio", size=FONT)
+    frame(left, top, w, h)
 
 
 def search(folder):
@@ -511,7 +477,7 @@ def search(folder):
             isclose(r["combined_pct"], r["prune_pct"] + r["additional_rmq_pct"], abs_tol=1e-7),
             "Inconsistent search savings",
         )
-    PRUNE, RMQ = COLORS["BP"][0], COLORS["BP"][2]
+    PRUNE, RMQ = COLORS[0], COLORS[2]
     deck = new(248, 128)
     for i, (x, name, color) in enumerate([(76, "Pruning", PRUNE), (132, "RMQ", RMQ)]):
         bar(x, 3, 14, 6.3, color, i, name)
@@ -564,49 +530,52 @@ def search(folder):
 
 
 def pruning(folder):
-    rows = sweep_rows(folder)
-    keys = {k: k for k in TABLE}
-    deck = new(248, 118)
-    groups = ["Integer multiples", "Lower bounds", "Monotonicity"]
-    colors = [COLORS["BP"][i] for i in (0, 2, 3)]
-    for k, (x, group) in enumerate(zip([21, 100, 171], groups)):
-        bar(x, 3, 12, 6, colors[k], k % 2, group)
+    methods = ("Prune-RMQ", "Prune-Pow2")
+    rows = sweep_rows(folder, methods=methods)
+    groups = ("Integer multiples", "Lower bounds", "Monotonicity")
+    keys = ("multiples_pct", "bounds_pct", "monotonicity_pct")
+    colors = [COLORS[k] for k in (0, 2, 3)]
+    deck = new(248, 128)
+    for k, (x, group) in enumerate(zip((18, 99, 170), groups)):
+        bar(x, 3, 12, 6.3, colors[k], k % 2, group)
         label(x + 45, 6, group, size=FONT, w=60)
         art.shapes[-1].text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
-    top, h, w = 26, 62, 94
-    bottom, dx = top + h, w / 10.78
+    top, bottom, span = 28, 94, 98
 
     def y(v):
-        return bottom - h * v / 100
+        return bottom - (bottom - top) * v / 100
 
-    for j, tr in enumerate(TRANSFORMS):
-        left = 26 + 123 * j
-        panel_title(left + w / 2, top - 7.5, f"({chr(97+j)}) {tr}")
-        y_axis(left, top, h, [0, 25, 50, 75, 100], y, "Pruning rate (%)")
-        for i, (key, name) in enumerate(keys.items()):
-            center = left + (0.89 + i) * dx
-            dataset_tick(center, bottom, name)
-            row = rows[key, tr, "Prune-RMQ"]
+    for j, (left, method) in enumerate(zip((26, 146), methods)):
+        label(left + span / 2, 18.6, f"({chr(97+j)}) BP ({method})", size=FONT, w=108)
+        if j == 0:
+            label(5.2, (top + bottom) / 2, "Pruning rate (%)", angle=270, w=108, size=FONT)
+        for tick in range(0, 101, 20):
+            line(left - 1.5, y(tick), left, y(tick), weight=.4)
+            label(left - 9, y(tick), str(tick), w=12, right=True, size=TICK)
+        for i, name in enumerate(TABLE):
+            row = rows[name, method]
+            center = left + span * (i + .5) / len(TABLE)
+            label(center, bottom + 10, name, angle=305, size=TICK, w=19)
             total = 0
-            for k, group in enumerate(groups):
-                v = number(row, ("multiples_pct", "bounds_pct", "monotonicity_pct")[k])
-                check(v >= 0, "Negative pruning rate")
-                total += v
-                rect(
-                    center - 0.4 * dx,
-                    y(total),
-                    0.8 * dx,
-                    h * v / 100,
-                    colors[k],
-                    f"{tr} {name} {group}: {v}",
-                    k % 2,
-                )
-            check(
-                total <= 100.000001 and isclose(total, number(row, "pruned_pct"), abs_tol=1e-7),
-                "Inconsistent pruning rates",
-            )
-        frame(left, top, w, h)
-        label(left + w / 2, bottom + 22, "Dataset", size=FONT)
+            for k, (group, key) in enumerate(zip(groups, keys)):
+                value = number(row, key)
+                check(value >= 0, "Negative pruning rate")
+                if value == 0:
+                    continue
+                check(method != "Prune-Pow2" or key != "monotonicity_pct",
+                      "Prune-Pow2 only applies integer-multiple and lower-bound pruning")
+                total += value
+                height = (bottom - top) * value / 100
+                tag = f"BP ({method}) {name} {group}: {value:.9f}%"
+                shape = bar(center - 3.9, y(total), 7.8, height, colors[k], k % 2, tag)
+                if height < .6:
+                    shape.line.fill.background()
+            check(total <= 100.000001 and isclose(total, number(row, "pruned_pct"), abs_tol=1e-7),
+                  "Inconsistent pruning rates")
+            line(center, bottom, center, bottom + 1.5, weight=.34)
+        line(left, top, left, bottom)
+        line(left, bottom, left + span, bottom)
+        label(left + span / 2, 120, "Dataset", w=58, size=FONT)
     return deck
 
 
@@ -657,7 +626,7 @@ def layout_time_break(times):
 
 
 def layout_panel(left, title, ylabel, codecs, layouts, colors, values, axis_break=None):
-    top, bottom, span = 27.8, 91.0, 101.4
+    top, bottom, span = 27.8, 91.0, 106.5
     timed = ylabel == "Time (ns/point)"
     if axis_break:
         step, lower_max, upper_min, upper_max = axis_break
@@ -680,10 +649,11 @@ def layout_panel(left, title, ylabel, codecs, layouts, colors, values, axis_brea
     for tick in ticks:
         line(left - 1.55, y(tick), left, y(tick), weight=.42)
         label(left - 13.25, y(tick), f"{tick:g}", size=7.52, w=21, right=True)
-    width = 6.25
+    width = 5.4
     for group, codec in enumerate(codecs):
         center = left + (group + .5) * span / len(codecs)
-        label(center, bottom + 6.65, codec, size=7.45, w=26)
+        label_offset = {"TS2Diff": -.55, "NeaTS": 1.1}.get(codec, 0)
+        label(center + label_offset, bottom + 6.65, codec, size=6.75, w=29)
         for j, value in enumerate(values[group]):
             x = center + (width + .7) * (j - 1) - width / 2
             name = f"{codec}, {layouts[j]}, {ylabel}: {value:.9f}"
@@ -706,7 +676,7 @@ def layout_panel(left, title, ylabel, codecs, layouts, colors, values, axis_brea
 
 
 def layouts_figure(folder):
-    codecs = ("ALP", "LeCo", "TS2Diff", "NeaTS")
+    codecs = ("Sprintz", "ALP", "LeCo", "TS2Diff", "NeaTS")
     layouts = ("Fixed", "Prune-Pow2", "Prune-RMQ")
     colors = ("#2474a8", "#6d7681", "#b73936")
     data = indexed(read(folder / "means.csv"), ("codec", "method"), codecs, layouts)
@@ -716,13 +686,13 @@ def layouts_figure(folder):
     ]
     check(min(ratios.min(), times.min()) > 0, "Non-positive layout metric")
     deck = Presentation()
-    deck.slide_width, deck.slide_height = pt(261), pt(103)
+    deck.slide_width, deck.slide_height = pt(269), pt(103)
     art.shapes = deck.slides.add_slide(deck.slide_layouts[6]).shapes
-    for j, (x, length) in enumerate([(38, 21), (89, 42), (160, 46)]):
+    for j, (x, length) in enumerate([(41, 21), (92, 42), (163, 46)]):
         bar(x, 3, 12, 6.2, colors[j], j, layouts[j])
         label(x + 14 + length / 2, 6, layouts[j], size=8.3, w=length)
     layout_panel(22, "(a) Mean compression ratio", "Compression ratio", codecs, layouts, colors, ratios)
-    layout_panel(155.2, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times,
+    layout_panel(159.7, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times,
                  layout_time_break(times))
     return deck
 

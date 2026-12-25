@@ -39,34 +39,38 @@ public final class FullColumnPaperBenchmark {
   }
 
   static void prepare(Path input, long n, String label, Path out) throws Exception {
-    long[][] histogram = new long[2][1025];
-    long[] sum = new long[2], square = new long[2], compressed = new long[2], count = new long[2];
-    int[] max = new int[2];
+    long[] histogram = new long[1025];
+    long sum = 0, square = 0, compressed = 0, count = 0;
+    int max = 0;
     for (long start = 0; start < n; start += SHARD_VALUES) {
       List<long[]> pages = load(input, start, (int) Math.min(SHARD_VALUES, n - start), 1024);
-      for (int t = 0; t < 2; t++) for (long[] raw : pages) {
-        Transformed v = new Transformed(raw, t == 1);
-        for (long x : v.values) { int w = width(x); sum[t] += w; square[t] += w * w; max[t] = Math.max(max[t], w); }
+      for (long[] raw : pages) {
+        Transformed v = new Transformed(raw, false);
+        for (long x : v.values) {
+          int w = width(x);
+          sum += w;
+          square += w * w;
+          max = Math.max(max, w);
+        }
         Selection s = selectPage(v.values, 3, 1024, 1024);
-        histogram[t][s.s]++; count[t]++;
-        byte[] encoded = SelectedPageSuite.packPage(v, t == 1, s.s, 1024);
+        histogram[s.s]++;
+        count++;
+        byte[] encoded = SelectedPageSuite.packPage(v, false, s.s, 1024);
         if (!Arrays.equals(raw, SelectedPageSuite.decodePage(encoded, 1024))) throw new AssertionError("prepare roundtrip");
-        compressed[t] += encoded.length;
+        compressed += encoded.length;
       }
     }
     try (BufferedWriter w = Files.newBufferedWriter(out.resolve("prepare_" + label + ".csv"))) {
       w.write("dataset,transform,n,pages,max_width,width_sum,width_square_sum,std_width,optimal_bytes\n");
-      for (int t = 0; t < 2; t++) {
-        double mean = (double) sum[t] / n;
-        double sd = Math.sqrt(Math.max(0, (double) square[t] / n - mean * mean));
-        w.write(String.format(Locale.ROOT, "%s,%s,%d,%d,%d,%d,%d,%.12f,%d%n", label, t == 0 ? "BP" : "Sprintz", n,
-            count[t], max[t], sum[t], square[t], sd, compressed[t]));
-      }
+      double mean = (double) sum / n;
+      double sd = Math.sqrt(Math.max(0, (double) square / n - mean * mean));
+      w.write(String.format(Locale.ROOT, "%s,BP,%d,%d,%d,%d,%d,%.12f,%d%n", label, n,
+          count, max, sum, square, sd, compressed));
     }
     try (BufferedWriter w = Files.newBufferedWriter(out.resolve("histogram_" + label + ".csv"))) {
       w.write("dataset,transform,s,pages\n");
-      for (int t = 0; t < 2; t++) for (int s = 1; s <= 1024; s++)
-        if (histogram[t][s] != 0) w.write(label + "," + (t == 0 ? "BP" : "Sprintz") + "," + s + "," + histogram[t][s] + "\n");
+      for (int s = 1; s <= 1024; s++)
+        if (histogram[s] != 0) w.write(label + ",BP," + s + "," + histogram[s] + "\n");
     }
     System.out.println("prepared " + label + " n=" + n);
   }
