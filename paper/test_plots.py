@@ -1,6 +1,8 @@
 """Small end-to-end tests for the input and drawing entry points."""
 
+import shutil
 import gzip
+from collections import Counter
 import hashlib
 import io
 from itertools import product
@@ -17,7 +19,7 @@ from common import TABLE, read, write
 import drawing
 import inputs
 from plot import FIGURES, FOLDERS
-from suite import CAPS, NAMES, savings
+from suite import CAPS, NAMES, SEARCH, savings, summarize
 
 
 class InputTests(unittest.TestCase):
@@ -46,6 +48,7 @@ class InputTests(unittest.TestCase):
 def fixtures(root, transforms=("BP",)):
     for sub in FOLDERS.values():
         (root / sub).mkdir()
+    shutil.copyfile(Path(__file__).parent / "figure16/timings.csv", root / "simd/timings.csv")
     dist = root / "distributions"
     (dist / "UK").mkdir()
     write(
@@ -126,9 +129,22 @@ def fixtures(root, transforms=("BP",)):
     )
 
 
+class TimingTests(unittest.TestCase):
+    def test_search_uses_all_50_rounds(self):
+        # The slow last round distinguishes a mean from a median.
+        times = Counter({("S", name, r): 100 if r == 49 else 50
+                         for name in SEARCH for r in range(50)})
+        parts = [("UK", 1024, Counter({8: 1}), 0, {}, times)]
+        row = summarize("UK", 10, 1024, parts, {"search"})[3]
+        self.assertAlmostEqual(row["ALL"], 5.1)
+        del times["S", "ALL", 49]
+        with self.assertRaises(ValueError):
+            summarize("UK", 10, 1024, parts, {"search"})
+
+
 class PlotTests(unittest.TestCase):
     def test_all_figures(self):
-        self.assertEqual(list(FIGURES), [2, 3, *range(10, 17)])
+        self.assertEqual(list(FIGURES), [2, 3, *range(10, 18)])
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixtures(root)
@@ -140,7 +156,14 @@ class PlotTests(unittest.TestCase):
                     slides = Presentation(path).slides
                     self.assertEqual(len(slides), 1)
                     elements = slides[0].shapes[0].shapes
-                    self.assertGreater(len(elements), 20)
+                    if number == 16:
+                        legend = elements[0].shapes
+                        labels = [s.text for s in legend if s.has_text_frame]
+                        self.assertIn("Search time", labels)
+                        self.assertNotIn("Search time (replay)", labels)
+                        self.assertEqual(len(elements), 4)
+                    else:
+                        self.assertGreater(len(elements), 20)
                     if number == 13:
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
                     if number == 15:
@@ -190,7 +213,7 @@ class PlotTests(unittest.TestCase):
         deck = charts.layouts_figure(folder)
         labels = {s.text for s in deck.slides[0].shapes if s.has_text_frame}
         self.assertTrue({"Sprintz", "ALP", "LeCo", "TS2Diff", "NeaTS"} <= labels)
-        self.assertTrue({"0", "120", "7180", "7210", "7240"} <= labels)
+        self.assertTrue({"0", "120", "7280", "7310", "7340"} <= labels)
 
     def test_layout_axis_covers_new_timings(self):
         times = np.array([[20., 22., 24.], [40., 48., 51.], [8., 16., 32.], [813., 822., 829.]])

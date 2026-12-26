@@ -1,4 +1,4 @@
-"""Figure 16: separate synchronous writes and one-pass direct reads on Linux."""
+"""Figure 17: separate synchronous writes and one-pass direct reads on Linux."""
 from argparse import ArgumentParser
 from pathlib import Path
 from statistics import mean
@@ -16,12 +16,12 @@ TEST = "SprintzPackSize8VsOptimal."
 
 def summarize(writes, reads, counts):
     result = []
-    check(len(writes) == len(reads) == 20 * len(counts), "unexpected sample count")
+    check(len(writes) == len(reads) == 100 * len(counts), "unexpected sample count")
     for name, n in counts.items():
         for mode, method in MODES.items():
             a, b = [[r for r in batch if r["Dataset"] == name + ".bin" and r["Mode"] == mode]
                     for batch in (writes, reads)]
-            check(len(a) == len(b) == 10, "expected 10 samples per method and phase")
+            check(len(a) == len(b) == 50, "expected 50 samples per method and phase")
             size = int(a[0]["TsFile Size (bytes)"])
             check(all(int(r["Points"]) == n and int(r["TsFile Size (bytes)"]) == size
                       and int(r["Read Passes"]) == 1 for r in a + b), "stream or pass count changed")
@@ -43,7 +43,7 @@ def phase(binary, folder, out, cpu, direct):
     out.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TSFILE_", "GTEST_"))}
     env.update(TSFILE_BENCHMARK_DATA_DIR=str(folder.resolve()), TSFILE_BENCHMARK_DATA_REPEAT="2",
-               TSFILE_BENCHMARK_WARMUP="0", TSFILE_BENCHMARK_MEASURE_REPEATS="5",
+               TSFILE_BENCHMARK_WARMUP="0", TSFILE_BENCHMARK_MEASURE_REPEATS="25",
                TSFILE_BENCHMARK_COLD_IO="1", TSFILE_WRITE_O_SYNC="1",
                TSFILE_WRITE_FSYNC_CHUNK_KB="0", TSFILE_WRITE_FSYNC_CHUNK_BYTES="512",
                TSFILE_READ_THRASH_MB="256", TSFILE_READ_IO_MATCH_WRITE_PCT="0",
@@ -72,7 +72,7 @@ def phase(binary, folder, out, cpu, direct):
         if direct:
             for message in ("[cache] eviction=PASS resident_pages=0", "[direct-cache] resident_pages_after=0",
                             "[storage-read]"):
-                check(text.count(message) == 20, "missing direct I/O checks: " + message)
+                check(text.count(message) == 100, "missing direct I/O checks: " + message)
         else:
             check("[selector] exhaustive_match=PASS page_values=1024" in text, "missing exhaustive check")
         samples.extend(read(work / "raw_samples.csv"))

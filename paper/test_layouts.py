@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from common import TABLE, check, inputs
 from inputs import EXPECTED
-from layouts import measure_sprintz, neats_parameters
+from layouts import ROUNDS, measure_ranges, neats_parameters
 
 LAYOUTS = ("Fixed", "Prune-Pow2", "Prune-RMQ")
 PAGE = 1024
@@ -111,13 +111,13 @@ def main():
             path.write_bytes(struct.pack(f"<{len(values)}q", *values))
             check_sprintz_page(sprintz, path, f"sample{i}", 0, len(values))
 
-        # Exercise two files in one timed process, including a partial final page.
+        # Exercise two complete ranges, including a partial final page.
         sizes = [("full", PAGE), ("tail", PAGE + 7)]
         for name, count in sizes:
             (Path(tmp) / (name + ".bin")).write_bytes(struct.pack(f"<{count}q", *range(count)))
-        stream = Path(tmp) / "ranges.csv"
-        timed = list(measure_sprintz(sprintz, tmp, sizes, stream))
-        check(len(timed) == 2 * 3 * 6, "expected checked warmup and five rounds per layout")
+        files = {name: Path(tmp) / (name + ".bin") for name, _ in sizes}
+        timed = list(measure_ranges(sprintz.parent, files, sizes, {}, [None], ("Sprintz",)))
+        check(len(timed) == 2 * 3 * (1 + ROUNDS), "expected checked warmup and 50 rounds per layout")
     print(f"Passed both adapters on {2 * len(TABLE)} boundary pages. Passed {len(samples)} NeaTS "
           f"and {len(sprintz_samples)} Sprintz synthetic sequences and the serial Sprintz timing test.")
 

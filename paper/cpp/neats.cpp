@@ -168,10 +168,10 @@ int main(int argc, char **argv) {
     uint64_t off = std::stoull(argv[3]), count = std::stoull(argv[4]);
     int cap = std::stoi(argv[5]), rounds = std::stoi(argv[7]);
     int64_t shift = std::stoll(argv[6]);
-    require(off % N == 0 && count && cap >= 2 && cap <= 32 && (rounds == 0 || rounds == 5),
+    require(off % N == 0 && count && cap >= 2 && cap <= 32 && (rounds == 0 || rounds == 50),
             "input range");
     in.seekg(off * 8);
-    Totals totals[3][6]{};
+    Totals totals[3][51]{};
     Stats stats[3]{};
     for (uint64_t done = 0; done < count;) {
         int used = std::min<uint64_t>(N * PAGES, count - done), np = (used + N - 1) / N,
@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
         Values reference;
         Check checks[3];
         size_t expected[3] = {};
-        // Check the three streams once, then rotate the order in the five timed rounds.
+        // Check the three streams once, then rotate the order in the 50 timed rounds.
         for (int round = -1; round < rounds; ++round) {
             for (int k = 0; k < 3; ++k) {
                 Layout h = Layout((round + 1 + k) % 3);

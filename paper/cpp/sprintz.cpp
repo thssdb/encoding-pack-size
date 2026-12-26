@@ -35,7 +35,7 @@ void measure(bool timing, const std::string& label, const std::string& path, uin
     std::ifstream input(path,std::ios::binary);
     require(off%N==0 && count>0,"range");
     input.seekg(off*8);
-    Acc totals[3][6]{};
+    Acc totals[3][51]{};
     for (uint64_t done=0;done<count;) {
         int used=std::min<uint64_t>(N*PAGES,count-done);
         int np=(used+N-1)/N, last=used-(np-1)*N;
@@ -46,7 +46,7 @@ void measure(bool timing, const std::string& label, const std::string& path, uin
             require(v>=INT32_MIN && v<=INT32_MAX && double(v)==v,"integer range");
         Check checks[3];
         size_t expected[3]={};
-        for (int round=-1;round<(timing?5:0);++round) {
+        for (int round=-1;round<(timing?50:0);++round) {
             for (int k=0;k<3;++k) {
                 Layout h=Layout((round+1+k)%3);
                 std::vector<Bytes> streams(np);
@@ -81,7 +81,7 @@ void measure(bool timing, const std::string& label, const std::string& path, uin
         }
         done+=used;
     }
-    for (int h=0;h<3;++h) for (int r=-1;r<(timing?5:0);++r) {
+    for (int h=0;h<3;++h) for (int r=-1;r<(timing?50:0);++r) {
         auto& v=totals[h][r+1];
         std::cout<<label<<",Sprintz,"<<names[h]<<','<<r<<','<<count<<','<<v.bytes<<','
             <<std::setprecision(15)<<double(8*count)/v.bytes<<',';

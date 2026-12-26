@@ -2,16 +2,18 @@
 from argparse import ArgumentParser
 import csv
 from hashlib import sha256
-from itertools import islice
 from pathlib import Path
-from statistics import median
+from statistics import mean
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
 
 import numpy as np
 
 from common import TABLE, check, inputs, means, write
 from inputs import EXPECTED
+from suite import cores
 
+ROUNDS = 50
 LAYOUTS = ("Original", "Prune-Pow2", "Prune-RMQ")
 BASE = ("ALP", "LeCo", "TS2Diff")
 TYPES = ("Sprintz", *BASE, "NeaTS")
@@ -55,7 +57,7 @@ def ranges(n):
 
 def aggregate_dataset(name, n, codecs, batches):
     totals = {(codec, layout, r): dict.fromkeys(COUNTERS, 0)
-              for codec in codecs for layout in LAYOUTS for r in range(-1, 5)}
+              for codec in codecs for layout in LAYOUTS for r in range(-1, ROUNDS)}
     for offset, count, rows in batches:
         pending = set(totals)
         for row in rows:
@@ -87,43 +89,38 @@ def aggregate_dataset(name, n, codecs, batches):
                    decode_ns=t["decode_ns"] if r >= 0 else "", searches=t["searches"])
 
 
-def measure(binary, name, file, params=None):
-    n = EXPECTED[name][0]
-    codecs = BASE if params is None else ("NeaTS",)
+def measure_ranges(build, files, sizes, params, cpus, codecs):
+    """Run each aligned range on one core and reduce in input order."""
+    jobs = [(name, off, count) for name, n in sizes for off, count in ranges(n)]
 
-    def batches():
-        for offset, count in ranges(n):
-            if params is None:
-                command = [binary, "time", name, file, str(offset), str(count)]
+    def worker(i):
+        cpu = cpus[i]
+        prefix = [] if cpu is None else ["taskset", "-c", str(cpu)]
+        result = {}
+        for name, offset, count in jobs[i::len(cpus)]:
+            path = files[name]
+            line = None
+            if codecs == ("Sprintz",):
+                cmd = [build / "sprintz", "time"]
+                line = f"{name} {path.name} {offset} {count}\n"
+            elif codecs == ("NeaTS",):
+                cap, shift = params[name]
+                cmd = [build / "neats", path, name, str(offset), str(count),
+                       str(cap), str(shift), str(ROUNDS)]
             else:
-                cap, shift = params
-                command = [binary, file, name, str(offset), str(count), str(cap), str(shift), "5"]
-            data = subprocess.check_output(command, text=True)
-            yield offset, count, csv.DictReader(data.splitlines())
-            print(f"{binary.name} {name}: {offset + count}/{n} values", flush=True)
+                cmd = [build / "compare", "time", name, path, str(offset), str(count)]
+            data = subprocess.check_output(prefix + cmd, input=line, cwd=path.parent, text=True)
+            result[name, offset] = list(csv.DictReader(data.splitlines()))
+            print(f"{codecs[0]} {name}: [{offset}, {offset + count})", flush=True)
+        return result
 
-    yield from aggregate_dataset(name, n, codecs, batches())
-
-
-def sprintz_records(path, sizes):
-    """Read consecutive range records produced by one invocation of sprintz time."""
-    with path.open(newline="") as src:
-        rows = csv.DictReader(src)
-        for name, n in sizes:
-            batches = ((offset, count, islice(rows, len(LAYOUTS) * 6))
-                       for offset, count in ranges(n))
-            yield from aggregate_dataset(name, n, ("Sprintz",), batches)
-        check(next(rows, None) is None, "unexpected trailing Sprintz records")
-
-
-def measure_sprintz(binary, folder, sizes, output):
-    # Input paths are relative to folder, so its absolute path may contain spaces.
-    commands = "".join(f"{name} {name}.bin {offset} {count}\n"
-                       for name, n in sizes for offset, count in ranges(n))
-    with output.open("x") as dst:
-        subprocess.run([binary, "time"], input=commands, text=True,
-                       cwd=folder, stdout=dst, check=True)
-    return sprintz_records(output, sizes)
+    by_range = {}
+    with ThreadPoolExecutor(max_workers=len(cpus)) as pool:
+        for records in pool.map(worker, range(len(cpus))):
+            by_range.update(records)
+    for name, n in sizes:
+        batches = ((off, count, by_range[name, off]) for off, count in ranges(n))
+        yield from aggregate_dataset(name, n, codecs, batches)
 
 
 def summarize(samples, codecs=TYPES):
@@ -133,12 +130,12 @@ def summarize(samples, codecs=TYPES):
             for layout in LAYOUTS:
                 group = [r for r in samples if (r["dataset"], r["codec"], r["layout"]) ==
                          (dataset, codec, layout)]
-                check(sorted(r["round"] for r in group) == list(range(5)), "missing layout timing")
+                check(sorted(r["round"] for r in group) == list(range(ROUNDS)), "missing layout timing")
                 n = group[0]["values"]
                 result.append(dict(dataset=dataset, codec=codec, method="Fixed" if layout == "Original" else layout,
                                    ratio=group[0]["ratio"],
-                                   encode_ns_per_point=median(r["encode_ns"] for r in group) / n,
-                                   decode_ns_per_point=median(r["decode_ns"] for r in group) / n))
+                                   encode_ns_per_point=mean(r["encode_ns"] for r in group) / n,
+                                   decode_ns_per_point=mean(r["decode_ns"] for r in group) / n))
     return result
 
 
@@ -147,7 +144,9 @@ def main():
     parser.add_argument("build", type=Path, help="directory containing compare, neats and sprintz")
     parser.add_argument("input", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
+    cpus = cores(args.workers)
     out = args.out.resolve()
     build = args.build.resolve()
     for binary in ("compare", "neats", "sprintz"):
@@ -161,12 +160,10 @@ def main():
     with (out / "inputs.tsv").open("x") as dst:
         for name, file in files:
             print(name, name + ".bin", sep="\t", file=dst)
-    # Run each benchmark consecutively on the complete sequences.
-    records = [row for name, file in files for row in measure(build / "compare", name, file)]
-    for name, file in files:
-        records.extend(measure(build / "neats", name, file, params[name]))
     sizes = [(name, EXPECTED[name][0]) for name, _ in files]
-    records.extend(measure_sprintz(build / "sprintz", args.input, sizes, out / "sprintz-ranges.csv"))
+    records = []
+    for codecs in (BASE, ("NeaTS",), ("Sprintz",)):
+        records.extend(measure_ranges(build, dict(files), sizes, params, cpus, codecs))
     samples = [row for row in records if row["round"] >= 0]
     write(out / "check.csv", [row for row in records if row["round"] < 0])
     write(out / "time.csv", samples)

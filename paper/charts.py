@@ -149,7 +149,10 @@ def log_axis(left, top, h, y, ylabel, low, high):
     for p in range(ceil(log10(low)), floor(log10(high)) + 1):
         pos = y(10**p)
         line(left - 1.5, pos, left, pos, weight=0.35)
-        exponent(left - 9, pos, 10, p)
+        label(left - 9.2, pos, f"{10**p:g}", size=TICK, w=13, right=True)
+    for tick in (2, 5, 20, 50, 200):
+        if low < tick < high:
+            line(left - 0.94, y(tick), left, y(tick), weight=0.3)
 
 
 def frequency(folder):
@@ -363,7 +366,7 @@ def comparison(folder, sweep=False):
     art.shapes.turbo_add_enabled = True
     method_legend(points=not sweep)
     axes = [
-        ("ratio", "Compression ratio", "Compression ratio", [0, 5, 10] if sweep else [0, 10, 20, 30]),
+        ("ratio", "Compression ratio", "compression ratio", [0, 5, 10] if sweep else [0, 10, 20, 30]),
         ("encode_ns_per_point", "Compression time", "Time (ns/point)", [2, 3, 4] if sweep else [2, 3]),
         (
             "decode_ns_per_point",
@@ -383,13 +386,13 @@ def comparison(folder, sweep=False):
         values = [number(row, metric) for row in data.values()]
         check(min(values) >= 0 and (i == 3 or min(values) > 0), f"Invalid {metric}")
         low, high = (
-            (0.75 * min(values), 1.35 * max(values))
+            (min(1, 0.75 * min(values)), max(250 if sweep else 120, max(values) * 1.05))
             if i == 1
             else (0, 100 if i == 3 else max(values) * 1.12)
         )
         if i == 2:
-            # Keep the published decoding scales when a new run fits inside them.
-            high = max(high, 27.3 if sweep else 42.1)
+            high = max(2.5 if sweep else 4.0, 1.05 * max(values))
+            ticks = [0, 1, 2] if sweep else [0, 1, 2, 3, 4]
         if i in (0, 2) and not 0.55 * high <= max(ticks) <= high:
             step = spacing(high)
             ticks = [j * step for j in range(floor(high / step) + 1)]
@@ -399,6 +402,7 @@ def comparison(folder, sweep=False):
                 return bottom - h * log10(v / low) / log10(high / low)
             return bottom - h * v / high
 
+        check(low <= min(values) and max(values) <= high, "Invalid axis range")
         panel_title(left + w / 2, top - 7.5, f"({chr(97+i)}) {subtitle}")
         if i == 1:
             log_axis(left, top, h, y, ylabel, low, high)
@@ -444,7 +448,7 @@ def tradeoff_panel(data, left, top, w, h):
     ratios, times = averages("ratio"), averages("encode_ns_per_point")
     margin = max(0.03, 0.12 * (max(ratios) - min(ratios)))
     start, end = min(ratios) - margin, max(ratios) + margin
-    low, high = min(times) * 0.75, max(times) * 1.3
+    low, high = min(1, .75 * min(times)), max(120, 1.05 * max(times))
     bottom = top + h
 
     def x(v):
@@ -691,7 +695,7 @@ def layouts_figure(folder):
     for j, (x, length) in enumerate([(41, 21), (92, 42), (163, 46)]):
         bar(x, 3, 12, 6.2, colors[j], j, layouts[j])
         label(x + 14 + length / 2, 6, layouts[j], size=8.3, w=length)
-    layout_panel(22, "(a) Mean compression ratio", "Compression ratio", codecs, layouts, colors, ratios)
+    layout_panel(22, "(a) Mean compression ratio", "compression ratio", codecs, layouts, colors, ratios)
     layout_panel(159.7, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times,
                  layout_time_break(times))
     return deck
@@ -737,10 +741,10 @@ def system(folder):
             ("read_ns_per_point", "read_io_ns_per_point"),
         ][j]
         limit = 1.05 * max(r["write_ns_per_point" if j else total] for r in rows)
-        ticks = [0, 25, 50, 75] if j else [0, 20, 40, 60]
+        ticks = [0, 30, 60, 90, 120] if j else [0, 20, 40, 60]
         if j:
-            limit = max(limit, 1.05 * max(r["read_ns_per_point"] for r in rows))
-        check(limit > 0, "Non-positive axis range")
+            limit = max(120, limit, 1.05 * max(r["read_ns_per_point"] for r in rows))
+        check(limit >= max(r[total] for r in rows), "Range too small")
         if not 0.55 * limit <= max(ticks) <= limit:
             step = spacing(limit)
             ticks = [i * step for i in range(floor(limit / step) + 1)]
@@ -748,7 +752,7 @@ def system(folder):
         def y(v):
             return bottom - h * v / limit
 
-        y_axis(left, top, h, ticks, y, "Time (ns/point)" if j else "Compression ratio")
+        y_axis(left, top, h, ticks, y, "Time (ns/point)" if j else "compression ratio")
         for k, row in enumerate(rows):
             center = left + width * (0.197 if k == 0 else 0.803)
             color = ["#2ca02c", "#17becf"][k]

@@ -1,6 +1,12 @@
 __pycache__/
-*.class
 *.bin
 *.csv
+!/sweep/means.csv
+!/sweep/per_dataset.csv
+!/search/search.csv
+!/figure14/per_dataset.csv
+!/figure15/means.csv
+!/figure16/timings.csv
+!/figure17/means.csv
 *.log
 *.tsfile

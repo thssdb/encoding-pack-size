@@ -325,8 +325,8 @@ int main(int argc,char** argv) {
     const uint64_t off=std::stoull(argv[4]),count=std::stoull(argv[5]);
     require(off%N==0 && count>0,"range");
     input.seekg(off*8);
-    // Slot zero holds the checked warmup, followed by five timed rounds.
-    Acc totals[3][3][6]{};
+    // Slot zero holds the checked warmup, followed by 50 timed rounds.
+    Acc totals[3][3][51]{};
     for (uint64_t done=0;done<count;) {
         int used=std::min<uint64_t>(N*PAGES,count-done);
         int np=(used+N-1)/N, last=used-(np-1)*N;
@@ -342,7 +342,7 @@ int main(int argc,char** argv) {
             auto dt=std::array{tail_decode_alp,tail_decode_leco,tail_decode_ts}[c];
             Check checks[3];
             size_t expected[3]={};
-            for (int round=-1;round<(timing?5:0);++round) {
+            for (int round=-1;round<(timing?50:0);++round) {
                 for (int k=0;k<3;++k) {
                     Layout h=Layout((round+1+k)%3);
                     std::vector<Bytes> streams(np);
@@ -388,7 +388,7 @@ int main(int argc,char** argv) {
         done+=used;
     }
     std::cout<<"dataset,codec,layout,round,values,bytes,ratio,encode_ns,decode_ns,searches\n";
-    for (int c=0;c<3;++c) for (int h=0;h<3;++h) for (int r=-1;r<(timing?5:0);++r) {
+    for (int c=0;c<3;++c) for (int h=0;h<3;++h) for (int r=-1;r<(timing?50:0);++r) {
         auto& v=totals[c][h][r+1];
         std::cout<<label<<','<<codecs[c]<<','<<names[h]<<','<<r<<','<<count<<','<<v.bytes<<','
             <<std::setprecision(15)<<double(8*count)/v.bytes<<',';

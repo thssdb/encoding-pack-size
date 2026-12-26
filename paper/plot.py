@@ -7,12 +7,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 import charts
+import simd
 import drawing
 from common import check
 
 
 FOLDERS = dict(
-    prepare="distributions", sweep="sweep", search="search", layouts="layout-run", system="system-run"
+    prepare="distributions", sweep="sweep", search="search", layouts="layout-run", simd="simd", system="system-run"
 )
 FIGURES = {
     2: ("optimal_pack_size_distribution", "prepare", charts.frequency),
@@ -23,7 +24,8 @@ FIGURES = {
     13: ("bp_search_stacked", "search", charts.search),
     14: ("pruning_rate", "sweep", charts.pruning),
     15: ("codec_layout", "layouts", charts.layouts_figure),
-    16: ("system_compare", "system", charts.system),
+    16: ("simd_gpu", "simd", simd.build),
+    17: ("system_compare", "system", charts.system),
 }
 
 
@@ -50,7 +52,7 @@ def export(out, decks):
             pdf = deck.with_suffix(".pdf")
             ps = scratch / (deck.stem + ".ps")
             proof = scratch / (deck.stem + ".pdf")
-            subprocess.run(["pdf2ps", pdf, ps], check=True)
+            subprocess.run(["pdf2ps", "-dLanguageLevel=3", pdf, ps], check=True)
             subprocess.run(["ps2eps", "-l", "-f", ps.name], cwd=scratch, check=True)
             eps = ps.with_suffix(".eps")
             subprocess.run(["epstopdf", eps, "--outfile=" + str(proof)], check=True)
@@ -76,7 +78,7 @@ def export(out, decks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("figures", nargs="*", type=int, help="Default: 2 3 10 11 12 13 14 15 16")
+    parser.add_argument("figures", nargs="*", type=int, help="Default: 2 3 10 11 12 13 14 15 16 17")
     parser.add_argument("--root", type=Path, default=Path("target"))
     parser.add_argument("--out", type=Path, default=Path("target/figures"), help="New output directory")
     parser.add_argument("--pptx-only", action="store_true")
@@ -92,6 +94,8 @@ def main():
     for number in numbers:
         stem, group, draw = FIGURES[number]
         src = getattr(args, group) or args.root / FOLDERS[group]
+        if number == 16 and not src.exists() and not args.simd:
+            src = Path(__file__).resolve().parent / "figure16"
         print(f"Fig. {number}: {src} -> {stem}", flush=True)
         deck = draw(src)
         path = out / (stem + ".pptx")

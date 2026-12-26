@@ -2,14 +2,16 @@
 
 This repository contains the [Table 2 integer sequences](TestData/), the
 [experiments and reproduction guide](paper/README.md), and the
-[plotting entry point](paper/plot.py) for Figures 2, 3 and 10–16.
+[plotting entry point](paper/plot.py) for Figures 2, 3 and 10–17.
 The main BP experiments compare Fixed (`s = 8`), Prune-Pow2, All and Prune-RMQ.
 Figure 11(d) plots mean compression time against mean compression ratio.
 Figure 15 compares three layouts within each of five compression algorithms.
+We measure compression and decompression 50 times each. We average each
+operation separately and give each dataset equal weight.
 
 ## Quick start
 
-From the repository root, use Python 3.11 and JDK 11 or newer. The following
+From the repository root, use Python 3.11 and a C++20 compiler. The following
 commands run the synthetic checks and reproduce Figure 3 from the UK series.
 No external presentation software is needed for the editable PowerPoint file.
 
@@ -42,12 +44,17 @@ for each command when repeating a run.
   Prune-RMQ within Sprintz, ALP, LeCo, TS2Diff and NeaTS on all ten complete
   sequences. Fixed uses one width per coding unit. ALP uses double-precision
   values with `e = f = 0`. NeaTS experiment A uses offset residuals.
-- [Figure 16](paper/README.md#figure-16) measures TsFile on a separate workload
+- [Figure 16](paper/README.md#figure-16) compares scalar, SIMD and SIMT
+  implementations on each sequence's first 32 pages. The repository
+  includes the plotting data and renderer for this figure.
+- [Figure 17](paper/README.md#figure-17) measures TsFile on a separate workload
   of 12 sequences with fixed `s = 1024` and per-page pack size determination.
 
-Redraw Figures 14 and 15 from the checked-in [pruning rates](paper/figure14/per_dataset.csv)
-and [15 layout means](paper/figure15/means.csv) without running the benchmarks:
+Redraw Figures 11–17 from the reported data without running the benchmarks.
 
 ```sh
-python3 -B paper/plot.py 14 15 --sweep paper/figure14 --layouts paper/figure15 --out target/reported --pptx-only
+python3 -B paper/plot.py 11 12 13 14 15 16 17 --sweep paper/sweep --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
 ```
+
+For a new measurement, follow the [reproduction guide](paper/README.md).
+Absolute times depend on hardware, compiler and load.
