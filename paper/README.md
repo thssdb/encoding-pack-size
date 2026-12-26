@@ -28,7 +28,7 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 13 | search: `search.csv` | BP search time saved for all sizes and for powers of two |
 | 14 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
 | 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS (experiment A) |
-| 16 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on 32 pages per sequence |
+| 16 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
 | 17 | system: `per_sequence.csv`, `means.csv` | TsFile Sprintz stream sizes and separate CPU and I/O times |
 
 ## Input contract
@@ -310,20 +310,31 @@ equal weight. Compare the ratio and encoding time columns with the
 
 ### Figure 16
 
-Redraw the SIMD and SIMT comparison from [the 12 measured means](figure16/timings.csv).
+Redraw the SIMD and SIMT comparison from the [12 overall means](figure16/timings.csv).
+The [per-dataset table](figure16/per_dataset.csv) gives the 50-round means
+for each of the ten sequences and each configuration. The plotting tests
+check the overall means against these 120 rows. The hardware benchmark and
+CUDA build are outside this release.
 
 ```sh
-python3 -B paper/plot.py 16 --simd paper/figure16 --out target/figure16 --pptx-only
+python3 -B paper/test_plots.py
+python3 -B paper/plot.py 16 --simd paper/figure16 --out target/figure16
 ```
 
-This entry reproduces the figure from the measurements. The hardware
-benchmark binaries and CUDA build are outside this release.
-The experiment uses the first 32 pages of 1,024 values per sequence.
-CPU timings use 50 rounds of 64 repetitions per round. Each dataset
-has equal weight. In subfigure (b), the yellow segment shows search time
-measured by replay. The red segment estimates the remaining time by
-subtracting that search measurement from the total. G-ALP decoding includes
-transfers to and from the NVIDIA A100.
+Each of the 50 rounds processes every sequence once. Each CPU measurement
+uses one core. Values occupy 32 bits (FP32 for G-ALP). A page holds 1,024
+values. We zero-pad the last page of each sequence as needed. Compressed
+size and processing time include this padding. We use the original point
+count to compute input size and time per point. Each sequence has equal weight.
+
+Fixed uses 128 values per pack for SIMDComp and 1,024 for FastLanes and
+G-ALP. Prune-RMQ determines a pack size for each page. In subfigure (b),
+the yellow segment estimates determination time from a separate replay
+(`search_replay_ns`). Red shows the remaining compression time
+(`compression_excluding_search_ns`). All times are in ns/point.
+Subfigure (c) uses CPU decoding for FastLanes and SIMDComp. G-ALP decoding
+uses one or 32 active lanes per warp and includes transfers both ways
+between the host and an NVIDIA A100.
 
 ### Figure 17
 

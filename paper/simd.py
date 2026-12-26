@@ -75,7 +75,7 @@ def legend(width):
         ("FFFFFF", False, "Scalar / 1 lane per warp", 94),
         ("FFFFFF", True, "SIMD / 32 lanes per warp", 102),
     ]
-    entries += [None, (search, False, "Search time", 51)]
+    entries += [None, (search, False, "Determination time", 82)]
     x = (width - sum(13 if e is None else e[-1] + 31 for e in entries) + 13) / 2
     for e in entries:
         if e is None:
@@ -144,7 +144,7 @@ def subfigure(left, right, letter, kind, data):
             else ("CPU " + backends[s] if kind != "ratio" else "")
         )
         name = f"{c} {policies[p]} {mode}"
-        # Apply log10 to cumulative times, never to the search duration alone.
+        # Apply log10 to cumulative times, never to the determination time alone.
         check(ticks[0] < other <= total < upper, f"Out of range: {name}")
         tag = "other compression (estimate)" if kind == "enc" and p == 1 else key
         rect(
@@ -159,7 +159,7 @@ def subfigure(left, right, letter, kind, data):
         if kind == "enc" and p == 1:
             sec = float(r["search_replay_ns"])
             check(
-                sec > 0 and math.isclose(total, sec + other), "Inconsistent search time"
+                sec > 0 and math.isclose(total, sec + other), "Inconsistent determination time"
             )
             rect(
                 x,
@@ -168,7 +168,7 @@ def subfigure(left, right, letter, kind, data):
                 y(other) - y(total),
                 search,
                 slanted,
-                f"{name} replayed search {sec}",
+                f"{name} determination time {sec}",
             )
         decimals = 3 if kind == "ratio" else 1 if kind == "enc" and total >= 10 else 2
         txt(x, y(total) - 5.45, format(total, f".{decimals}f"), 24, 8.35)
@@ -221,8 +221,8 @@ def build(folder):
         "Compression and decompression with fixed pack sizes and Prune-RMQ"
     )
     deck.core_properties.comments = (
-        "Equal-weight means of 50 measurements per dataset. CPU encoding includes search. "
-        "Red in (b) marks total time minus replayed search (estimate). "
+        "Equal-weight means across ten complete sequences, 50 rounds each. "
+        "Red in (b) estimates total compression time minus determination time measured by replay. "
         "G-ALP decoding on an A100 includes both transfers. GPU modes use one or 32 active lanes per warp."
     )
     return deck

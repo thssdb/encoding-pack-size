@@ -45,8 +45,8 @@ for each command when repeating a run.
   sequences. Fixed uses one width per coding unit. ALP uses double-precision
   values with `e = f = 0`. NeaTS experiment A uses offset residuals.
 - [Figure 16](paper/README.md#figure-16) compares scalar, SIMD and SIMT
-  implementations on each sequence's first 32 pages. The repository
-  includes the plotting data and renderer for this figure.
+  implementations on all ten complete sequences. The release includes
+  the per-dataset means for 50 rounds, the overall means and the renderer.
 - [Figure 17](paper/README.md#figure-17) measures TsFile on a separate workload
   of 12 sequences with fixed `s = 1024` and per-page pack size determination.
 

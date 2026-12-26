@@ -7,6 +7,7 @@ import hashlib
 import io
 from itertools import product
 from pathlib import Path
+from statistics import mean
 import struct
 from tempfile import TemporaryDirectory
 import unittest
@@ -130,6 +131,25 @@ def fixtures(root, transforms=("BP",)):
 
 
 class TimingTests(unittest.TestCase):
+    def test_figure16_equal_dataset_weights(self):
+        folder = Path(__file__).parent / "figure16"
+        rows = read(folder / "per_dataset.csv")
+        totals = read(folder / "timings.csv")
+        keys = ("codec", "policy", "backend")
+        self.assertEqual(len(rows), 12 * len(TABLE))
+        self.assertEqual(len(totals), 12)
+        for total in totals:
+            group = [r for r in rows if all(r[k] == total[k] for k in keys)]
+            self.assertCountEqual([r["dataset"] for r in group], TABLE)
+            for metric, value in total.items():
+                if metric in keys:
+                    continue
+                if metric == "galp_cuda_decode_incl_transfers_ns" and total["codec"] != "G-ALP":
+                    self.assertEqual(value, "")
+                    self.assertTrue(all(r[metric] == "" for r in group))
+                else:
+                    self.assertAlmostEqual(float(value), mean(float(r[metric]) for r in group))
+
     def test_search_uses_all_50_rounds(self):
         # The slow last round distinguishes a mean from a median.
         times = Counter({("S", name, r): 100 if r == 49 else 50
@@ -159,8 +179,8 @@ class PlotTests(unittest.TestCase):
                     if number == 16:
                         legend = elements[0].shapes
                         labels = [s.text for s in legend if s.has_text_frame]
-                        self.assertIn("Search time", labels)
-                        self.assertNotIn("Search time (replay)", labels)
+                        self.assertIn("Determination time", labels)
+                        self.assertFalse(any("replay" in label.lower() for label in labels))
                         self.assertEqual(len(elements), 4)
                     else:
                         self.assertGreater(len(elements), 20)
