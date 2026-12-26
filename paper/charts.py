@@ -159,38 +159,41 @@ def frequency(folder):
     bins = tuple(range(1, 1025, 16))
     data = indexed(bp_rows(folder, "pooled.csv"), ("first",), map(str, bins))
     rows = [data[str(i),] for i in bins]
-    frequencies = [int(r["pages"]) for r in rows]
-    total = sum(frequencies)
+    counts = [int(r["pages"]) for r in rows]
+    total = sum(counts)
     check(all(int(r["last"]) == first + 15 for first, r in zip(bins, rows)), "Unexpected pooled bin")
-    check(min(frequencies) >= 0 and total > 0, "Invalid page counts")
+    check(min(counts) >= 0 and total > 0, "Invalid page counts")
+    frequencies = [100.0 * n / total for n in counts]
     deck = new(239, 82.25)
-    left, width, top, bottom = 29, 199.8, 5.25, 57.75
+    left, width, top, bottom = 36, 194, 5.25, 57.75
+    # Keep the paper scale while allowing smaller nonzero bins on larger inputs.
+    low = min(5e-5, min(v for v in frequencies if v > 0) / 2)
+    high = 140
 
     def x(s):
         return left + (s + 12) * width / 1072
 
-    def y(n):
-        return bottom - (bottom - top) * log(n / 0.8) / log(total * 1.1 / 0.8)
+    def y(pct):
+        return bottom - (bottom - top) * log(pct / low) / log(high / low)
 
-    art.label(8.5, (top + bottom) / 2, 60, "Frequency", angle=270)
+    art.label(7.0, (top + bottom) / 2, 67, "Frequency (%)", angle=270)
     art.label(left + width / 2, bottom + 18, 90, "Pack size *s*")
     for tick in (0, 256, 512, 768, 1024):
         line(x(tick), bottom, x(tick), bottom + 1.5, weight=0.3)
         art.label(x(tick), bottom + 6, 19, str(tick))
-    max_power = floor(log10(total * 1.1))
-    for power in range(max_power + 1):
+    for power in range(floor(log10(low)), 3):
         for k in range(1, 10):
             pos = y(k * 10**power)
-            if pos >= top:
+            if top <= pos <= bottom:
                 line(left - (1.5 if k == 1 else 0.7), pos, left, pos, weight=0.25)
-        if max_power <= 4 or power % 2 == 0:
-            exponent(left - 9, y(10**power), 10, power, art.FONT)
+        if power % 2 == 0 and 10**power >= low:
+            exponent(left - 11, y(10**power), 10, power, art.FONT)
     w = 16 * 0.85 * width / 1072
     for start, freq in zip(bins, frequencies):
         if not freq:
             continue
         x0, y0 = x(start + 7.5) - w / 2, y(freq)
-        rect(x0, y0, w, bottom - y0, COLORS[0], f"BP {start}-{start+15}: {freq}")
+        rect(x0, y0, w, bottom - y0, COLORS[0], f"BP {start}-{start+15}: {freq}%")
         art.stroke(art.shapes[-1], "333333", 0.09)
         for i in range(int((bottom - y0) / 3)):
             y1 = y0 + 0.3 + i * 3
@@ -497,7 +500,7 @@ def search(folder):
     for j, (left, title) in enumerate([(26, "(a) BP (Prune-RMQ)"), (146, "(b) BP (Prune-Pow2)")]):
         label(left + span / 2, 18.6, title, w=108, size=8.05)
         if j == 0:
-            label(5.2, (top + bottom) / 2, "Search time saved (%)", angle=270, w=108, size=8.05)
+            label(5.2, (top + bottom) / 2, "Determination time saved (%)", angle=270, w=114, size=8.05)
         for v in range(low, 101, unit):
             line(left - 1.5, y(v), left, y(v), weight=0.4)
             label(left - 9, y(v), str(v).replace("-", "\u2212"), w=12, right=True, size=7.5)

@@ -20,12 +20,12 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 
 | Figure | Command or file | Quantity |
 | --- | --- | --- |
-| 2 | prepare: `pooled.csv` | Pooled page counts in bins of 16 pack sizes |
+| 2 | prepare: `pooled.csv` | Relative frequency (%) of optimal BP pack sizes in bins of 16 consecutive sizes |
 | 3 | prepare: `UK/uk_page5.csv` | Value, width and total bits. For subfigure (b), use sizes 3 times a power of two |
 | 10 | prepare: `histogram.csv` | Optimal BP sizes by dataset. Missing sizes have zero count |
 | 11 | sweep: `per_dataset.csv` | BP ratio, compression time and decompression time at capacity 1024. Subfigure (d) plots the ten-dataset means for each method |
 | 12 | sweep: `means.csv` | BP at seven page capacities, including the Prune-RMQ pruning rate |
-| 13 | search: `search.csv` | BP search time saved for all sizes and for powers of two |
+| 13 | search: `search.csv` | BP determination time saved for all sizes and for powers of two |
 | 14 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
 | 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS (experiment A) |
 | 16 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
@@ -111,13 +111,17 @@ workers. The launcher times Prune-Pow2 separately under the same settings.
   Figure 11(d) plots the dataset means. The file
   `prune_rmq_vs_baselines.csv` uses ratios of means. A negative time saving
   indicates a slowdown.
-* Search starts from shifted BP values and times width computation, index
-  construction when needed and pack size determination. Both power-of-two
+* Figure 13 measures pack size determination time on shifted BP values.
+  It includes width computation and index construction when needed. Both power-of-two
   variants cache widths. The stacked contributions are
   `(All - Prune) / All` and `(Prune - Prune-RMQ) / All`. The restricted
   comparison uses the unpruned power-of-two search as its denominator.
 
 ## Plotting
+
+Figure 2 uses the BP counts in `pooled.csv`. The renderer divides each bin
+by the total count across all datasets and multiplies by 100. Empty bins
+have zero frequency and are omitted on the logarithmic axis.
 
 [plot.py](plot.py) takes figure numbers in manuscript order and reads only
 the summaries listed above. It does not fetch measurements or rerun benchmarks.

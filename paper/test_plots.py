@@ -163,6 +163,20 @@ class TimingTests(unittest.TestCase):
 
 
 class PlotTests(unittest.TestCase):
+    def test_figure2_uses_pooled_percentages(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            counts = {1: 6, 17: 2}
+            write(folder / "pooled.csv", [
+                dict(transform="BP", first=i, last=i + 15, pages=counts.get(i, 0))
+                for i in range(1, 1025, 16)
+            ])
+            shapes = charts.frequency(folder).slides[0].shapes
+            self.assertIn("Frequency (%)", [s.name for s in shapes])
+            bars = {s.name: s.height for s in shapes if s.name.startswith("BP ")}
+            self.assertEqual(set(bars), {"BP 1-16: 75.0%", "BP 17-32: 25.0%"})
+            self.assertGreater(bars["BP 1-16: 75.0%"], bars["BP 17-32: 25.0%"])
+
     def test_all_figures(self):
         self.assertEqual(list(FIGURES), [2, 3, *range(10, 18)])
         with TemporaryDirectory() as tmp:
@@ -185,6 +199,7 @@ class PlotTests(unittest.TestCase):
                     else:
                         self.assertGreater(len(elements), 20)
                     if number == 13:
+                        self.assertIn("Determination time saved (%)", [s.name for s in elements])
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
                     if number == 15:
                         bars = [s.name for s in elements if s.name.startswith("NeaTS, ")]
