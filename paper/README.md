@@ -29,7 +29,7 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 14 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
 | 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS (experiment A) |
 | 16 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
-| 17 | system: `per_sequence.csv`, `means.csv` | TsFile Sprintz stream sizes and separate CPU and I/O times |
+| 17 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
 
 ## Input contract
 
@@ -342,57 +342,64 @@ between the host and an NVIDIA A100.
 
 ### Figure 17
 
-The [reported means](figure17/means.csv) cover 12 sequences. To remeasure,
-supply **a separate directory** with the following complete sequences.
-The counts below precede the two-copy expansion inside the benchmark.
+The [per-sequence results](figure17/per_sequence.csv) cover both methods
+on the ten complete [Table 2 inputs](#input-contract). The chart uses the
+[overall means](figure17/means.csv). To redraw it without running TsFile,
+use the following command.
 
-| File | Source / field | Points |
-| --- | --- | ---: |
-| ADC.bin | Adult, Capital_Loss | 48842 |
-| AQ4.bin | Air-Quality, NMHC(GT) | 9357 |
-| BM9.bin | Bird-migration, tag-local-identifier | 89867 |
-| NYC0.bin | NYC Yellow Taxi Trip, VendorID | 47248845 |
-| RAT0.bin | rating, userId | 20000263 |
-| RE120.bin | RealEstate1, column_20 | 19531359 |
-| TEL44.bin | Telco, column_44 | 2913060 |
-| TEL45.bin | Telco, column_45 | 2913060 |
-| TRN1.bin | TrainsUK2, column_1 | 31123550 |
-| WIN12.bin | Wins, column_12 | 556067 |
-| WIN14.bin | Wins, column_14 | 556067 |
-| YL28.bin | YaleLanguages, column_28 | 5762082 |
+```sh
+python3 -B paper/plot.py 17 --system paper/figure17 --out target/figure17 --pptx-only
+```
+
+To remeasure on Linux, prepare `target/table2` once as described in
+[Input contract](#input-contract). The benchmark reads the same ten
+`.bin` files as the other experiments. It verifies their sizes and SHA-256
+digests before timing. The C++ benchmark concatenates two copies of each
+sequence internally. Supply each input once.
 
 ```sh
 git init -q target/apache
 git -C target/apache fetch --depth=1 https://github.com/apache/tsfile.git 0157b8a4dc7ada165106d231e9170d629ad80853
 python3 -B paper/cpp/build.py system target/apache target/system
-python3 -B paper/system.py target/system/cpp/build/test/lib/TsFile_Test /path/to/system-inputs /path/to/new-nvme-output --cpu 2
+python3 -B paper/system.py target/system/cpp/build/test/lib/TsFile_Test target/table2 /path/to/new-nvme-output --cpu 51 --read-cpu 48
+python3 -B paper/plot.py 17 --system /path/to/new-nvme-output --out target/figure17-new --pptx-only
 ```
 
-Replace 2 with an available physical CPU. The run performs substantial
-synchronous I/O on the output volume. Use a dedicated scratch filesystem
-with enough free space for the streams and 256 MiB cache-displacement files.
-The program builds against Apache TsFile at
-`0157b8a4dc7ada165106d231e9170d629ad80853`. Fetch this commit explicitly:
-the current research branch can have a different history. To use a local GoogleTest archive,
-pass `--gtest-zip /path/to/googletest-release-1.12.1.zip` to the build command.
-Otherwise CMake obtains the test dependency. The TsFile patch adapts the
-encoder, decoder and tests. The builder removes upstream fallback directories.
-Use the Python runner, not the upstream test defaults.
+Use available CPU IDs on your host. We pinned the write phase to CPU 51
+and the read phase to CPU 48. All writes finish before the read phase
+starts. Omit `--read-cpu` to use the same CPU for both. Use a fresh
+output directory on a dedicated NVMe volume. The run performs substantial
+synchronous I/O and needs space for the streams and cache-displacement
+files. The largest input expands to 2,001,101,156 int64 values in memory.
 
-The measurement covers Sprintz streams, not a full TsFile container.
-Both variants reset every 1024 inputs, with at most 1023 residuals.
-Fixed uses **s = 1024**. Prune-RMQ selects one size per page with 88 bits
-per pack, byte-rounded payloads and a two-byte page marker. The byte-padded
-path in [page_pack_search.h](cpp/page_pack_search.h) disables the unpadded
-two-pack rules. It checks the chosen minimum against exhaustive byte costs.
+The build uses the Apache TsFile revision shown above. To use a local
+GoogleTest archive, pass `--gtest-zip /path/to/googletest-release-1.12.1.zip`
+to the build command. Otherwise CMake obtains the test dependency.
+The patch adapts the encoder, decoder and tests. The Python runner sets
+the benchmark options and runs the correctness checks.
 
-The runner measures buffered O_SYNC writes with per-block and final sync,
-then separately prepares streams for single-pass O_DIRECT reads. Both use
-512-byte blocks and queue depth one. It checks file cache residency and
-storage bytes, not device cache state. The raw TsFile ratio column uses the
-inverse convention, so the summary recomputes original bytes / stream bytes.
-Average all 50 samples per method and phase (25 in each order), then take
-the unweighted mean across sequences. No outliers are removed.
+We measure byte-aligned Sprintz streams without TsFile container processing.
+Both methods reset the predictor every 1,024 inputs. A full page has 1,023
+residuals. Fixed uses **s = 8**. Prune-RMQ chooses one size per page,
+including the final partial page. Each pack has an 88-bit header and a
+byte-rounded payload. Each page also has a two-byte marker. The
+[byte-padded selector](cpp/page_pack_search.h) skips the two-pack rules
+for continuous packing. The benchmark checks the minimum byte cost against
+exhaustive search.
+
+Both phases use 512-byte blocks at queue depth one. The write phase uses
+buffered `O_SYNC` writes with per-block and final synchronization. For
+reads, the benchmark prepares the streams outside the timed region and
+reads each stream once per sample with `O_DIRECT`. It checks the file's
+page-cache residency before and after each read and verifies storage
+bytes. Device caches are uncontrolled.
+
+Each phase runs 50 rounds per sequence. Fixed runs first in 25 rounds and
+Prune-RMQ runs first in the other 25. The two phases produce 2,000 measured
+samples in all. The runner computes compression ratio as original bytes
+divided by stream bytes, reversing the raw TsFile column's convention.
+It averages times in ns/point over all 50 samples per method and phase,
+then gives the ten sequences equal weight. No samples are discarded.
 
 ### Standalone C++ selector test
 

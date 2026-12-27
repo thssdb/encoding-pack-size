@@ -9,5 +9,6 @@ __pycache__/
 !/figure16/per_dataset.csv
 !/figure16/timings.csv
 !/figure17/means.csv
+!/figure17/per_sequence.csv
 *.log
 *.tsfile

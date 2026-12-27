@@ -2,13 +2,16 @@
 from argparse import ArgumentParser
 from pathlib import Path
 from statistics import mean
+import hashlib
 import os
+import re
 import subprocess
 import sys
 
-from common import SYSTEM, check, inputs, means, read, write
+from common import TABLE, check, inputs, means, read, write
+from inputs import EXPECTED
 
-MODES = {"PackSize1024": "Fixed", "OptimalPackSize": "Prune-RMQ"}
+MODES = {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"}
 METRICS = {"encode": "Write Encode", "write_io": "Write IO", "write": "Write Time",
            "read_io": "Read IO", "decode": "Read Decode", "read": "Read Time"}
 TEST = "SprintzPackSize8VsOptimal."
@@ -39,7 +42,38 @@ def summarize(writes, reads, counts):
     return result
 
 
-def phase(binary, folder, out, cpu, direct):
+def table_counts(folder):
+    counts = {}
+    for name, path in inputs(folder, TABLE):
+        n, digest = EXPECTED[name]
+        check(path.stat().st_size == 8 * n, f"Expected the full Table 2 sequence: {path}")
+        with path.open("rb") as stream:
+            check(hashlib.file_digest(stream, "sha256").hexdigest() == digest, f"Input mismatch: {path}")
+        counts[name] = 2 * n
+    return counts
+
+
+def read_measurements(work, label, points, direct):
+    text = (work / "run.log").read_text()
+    check(f"dataset={label}.bin points={points} repeat=2 io_block_bytes=512" in text,
+          f"Incorrect input or block size for {label}")
+    order = re.findall(r"\[measure\] (\w+) dataset=(\w+)\.bin iter=(\d+)", text)
+    pair = tuple(MODES)
+    expected = [(mode, label, str(i)) for i in range(50)
+                for mode in (pair if i < 25 else pair[::-1])]
+    check(order == expected, f"Expected 25 rounds in each order for {label}")
+    if direct:
+        check("[read-only] prepare_untimed=1 read_passes=1 io_block_bytes=512" in text,
+              f"Missing direct-read preparation check for {label}")
+        for marker in ("[cache] eviction=PASS resident_pages=0 ", "[direct-cache] resident_pages_after=0 ",
+                       "[storage-read]"):
+            check(text.count(marker) == 100, f"Missing direct I/O checks for {label}: {marker}")
+    else:
+        check("[selector] exhaustive_match=PASS page_values=1024" in text, "missing exhaustive check")
+    return read(work / "raw_samples.csv")
+
+
+def phase(binary, folder, out, cpu, direct, counts):
     out.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TSFILE_", "GTEST_"))}
     env.update(TSFILE_BENCHMARK_DATA_DIR=str(folder.resolve()), TSFILE_BENCHMARK_DATA_REPEAT="2",
@@ -48,7 +82,7 @@ def phase(binary, folder, out, cpu, direct):
                TSFILE_WRITE_FSYNC_CHUNK_KB="0", TSFILE_WRITE_FSYNC_CHUNK_BYTES="512",
                TSFILE_READ_THRASH_MB="256", TSFILE_READ_IO_MATCH_WRITE_PCT="0",
                TSFILE_READ_IO_MATCH_MAX_PASSES="1", TSFILE_SPRINTZ_ENCODE_SIMD="0",
-               TSFILE_SPRINTZ_DECODE_SIMD="1", TSFILE_BENCHMARK_FIXED_PACK_SIZE="1024",
+               TSFILE_SPRINTZ_DECODE_SIMD="1", TSFILE_BENCHMARK_FIXED_PACK_SIZE="8",
                TSFILE_BENCHMARK_MAX_PACK_SIZE="1024", TSFILE_BENCHMARK_PAGE_VALUES="1024")
     for key in ("READ_EVICT_FILE_CACHE", "BENCHMARK_READ_ONLY", "READ_DIRECT_IO"):
         env["TSFILE_" + key] = str(int(direct))
@@ -58,7 +92,7 @@ def phase(binary, folder, out, cpu, direct):
         tests += ":" + TEST + "FileCacheEvictionAndAccounting:" + TEST + "DirectReadAlignedAndTail"
     subprocess.run(command + ["--gtest_filter=" + tests], check=True, env=env, cwd=out)
     samples = []
-    for label in SYSTEM:
+    for label, points in counts.items():
         print(out.name, label, flush=True)
         work = out / label
         work.mkdir()
@@ -67,15 +101,7 @@ def phase(binary, folder, out, cpu, direct):
         with log.open("x") as stream:
             subprocess.run(command + ["--gtest_filter=" + TEST + "CsvBenchmarkFairOrder"], env=env,
                            cwd=work, stdout=stream, stderr=subprocess.STDOUT, check=True)
-        text = log.read_text()
-        check("repeat=2 io_block_bytes=512" in text, "protocol mismatch")
-        if direct:
-            for message in ("[cache] eviction=PASS resident_pages=0", "[direct-cache] resident_pages_after=0",
-                            "[storage-read]"):
-                check(text.count(message) == 100, "missing direct I/O checks: " + message)
-        else:
-            check("[selector] exhaustive_match=PASS page_values=1024" in text, "missing exhaustive check")
-        samples.extend(read(work / "raw_samples.csv"))
+        samples.extend(read_measurements(work, label, points, direct))
     write(out / "samples.csv", samples)
     return samples
 
@@ -85,15 +111,17 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("input", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--cpu", type=int, required=True)
+    parser.add_argument("--cpu", type=int, required=True, help="CPU for writes and, by default, reads")
+    parser.add_argument("--read-cpu", type=int, help="Optional CPU for the separate read phase")
     args = parser.parse_args()
     check(sys.platform == "linux" and sys.byteorder == "little", "Linux little-endian host required")
-    check(args.cpu in os.sched_getaffinity(0), "CPU outside allowed set")
-    counts = {name: 2 * (file.stat().st_size // 8) for name, file in inputs(args.input, SYSTEM)}
+    read_cpu = args.cpu if args.read_cpu is None else args.read_cpu
+    check({args.cpu, read_cpu} <= os.sched_getaffinity(0), "CPU outside allowed set")
+    counts = table_counts(args.input)
     check(max(counts.values()) < 2**31 - 1, "duplicated column exceeds benchmark range")
     args.out.mkdir(parents=True, exist_ok=False)
-    writes = phase(args.binary, args.input, args.out / "write", args.cpu, False)
-    reads = phase(args.binary, args.input, args.out / "read", args.cpu, True)
+    writes = phase(args.binary, args.input, args.out / "write", args.cpu, False, counts)
+    reads = phase(args.binary, args.input, args.out / "read", read_cpu, True, counts)
     rows = summarize(writes, reads, counts)
     write(args.out / "per_sequence.csv", rows)
     write(args.out / "means.csv", means(rows, ("method",), ["ratio", *(k+"_ns_per_point" for k in METRICS)]))

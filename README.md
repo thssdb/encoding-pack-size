@@ -47,8 +47,11 @@ for each command when repeating a run.
 - [Figure 16](paper/README.md#figure-16) compares scalar, SIMD and SIMT
   implementations on all ten complete sequences. The release includes
   the per-dataset means for 50 rounds, the overall means and the renderer.
-- [Figure 17](paper/README.md#figure-17) measures TsFile on a separate workload
-  of 12 sequences with fixed `s = 1024` and per-page pack size determination.
+- [Figure 17](paper/README.md#figure-17) compares Fixed (`s = 8`) and
+  Prune-RMQ for Sprintz in TsFile on all ten complete Table 2 sequences.
+  We measure writes and reads separately for 50 rounds each. The release
+  includes [per-sequence results](paper/figure17/per_sequence.csv) and
+  [overall means](paper/figure17/means.csv).
 
 Redraw Figures 11–17 from the reported data without running the benchmarks.
 

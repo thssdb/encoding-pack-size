@@ -5,8 +5,6 @@ from pathlib import Path
 from statistics import mean
 
 TABLE = ("UK", "ON", "NY", "EP", "MT", "CV", "QQ", "CS", "RF", "FS")
-SYSTEM = ("ADC", "AQ4", "BM9", "NYC0", "RAT0", "RE120", "TEL44", "TEL45",
-          "TRN1", "WIN12", "WIN14", "YL28")
 
 
 def check(condition, message):

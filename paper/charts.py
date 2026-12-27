@@ -728,42 +728,44 @@ def system(folder):
                 ),
                 "Inconsistent CPU and I/O times",
             )
-    deck = new(261, 103)
+    deck = new(261, 108)
     for j, text in enumerate(["CPU time", "I/O time"]):
         x = 74 + j * 61
         rect(x, 3, 14, 6, "#FFFFFF", text, 1 if j else None)
         label(x + 32, 6, text, size=FONT, w=34)
-    top, h, width = 25, 55, 58
+    top, h, width = 25, 61, 58
     bottom = top + h
     for j, title in enumerate(["Compression ratio", "Write time", "Read time"]):
-        left = 26 + 84 * j
+        left = 25 + 85 * j
         panel_title(left + width / 2, 17, f"({chr(97+j)}) {title}")
         total, io = [
             ("ratio", None),
             ("write_ns_per_point", "write_io_ns_per_point"),
             ("read_ns_per_point", "read_io_ns_per_point"),
         ][j]
-        limit = 1.05 * max(r["write_ns_per_point" if j else total] for r in rows)
-        ticks = [0, 30, 60, 90, 120] if j else [0, 20, 40, 60]
-        if j:
-            limit = max(120, limit, 1.05 * max(r["read_ns_per_point"] for r in rows))
-        check(limit >= max(r[total] for r in rows), "Range too small")
-        if not 0.55 * limit <= max(ticks) <= limit:
-            step = spacing(limit)
-            ticks = [i * step for i in range(floor(limit / step) + 1)]
+        # Use the published axes, expanding them for slower machines.
+        step = (2, 160, 45)[j]
+        headroom = 1.15 * max(row[total] for row in rows)
+        if headroom > 4 * step:
+            step = spacing(headroom)
+        ticks = [i * step for i in range(max(4, ceil(headroom / step)) + 1)]
+        limit = ticks[-1]
 
         def y(v):
             return bottom - h * v / limit
 
         y_axis(left, top, h, ticks, y, "Time (ns/point)" if j else "compression ratio")
         for k, row in enumerate(rows):
-            center = left + width * (0.197 if k == 0 else 0.803)
+            center = left + width * (0.231 if k == 0 else 0.769)
             color = ["#2ca02c", "#17becf"][k]
             boundary = y(row[io]) if j else bottom
             if j:
                 rect(center - 8.7, boundary, 17.4, bottom - boundary, color, io, 1)
             rect(center - 8.7, y(row[total]), 17.4, boundary - y(row[total]), color, total)
-            label(center, bottom + 6.5, "Sprintz", size=7.05, w=38)
-            label(center, bottom + 15, "(Prune-RMQ)" if k else "(Fixed)", size=7.05, w=42)
+            value = format(row[total], ".2f" if j else ".3f")
+            label(center, y(row[total]) - 4.4, value, size=7.0, w=26)
+            label(center, bottom + 6.5, "Prune-RMQ" if k else "Fixed", size=7.05, w=39)
+            if not k:
+                label(center, bottom + 14.5, "(*s* = 8)", size=7.05, w=32)
         frame(left, top, width, h)
     return deck

@@ -19,6 +19,7 @@ import charts
 from common import TABLE, read, write
 import drawing
 import inputs
+import system
 from plot import FIGURES, FOLDERS
 from suite import CAPS, NAMES, SEARCH, savings, summarize
 
@@ -131,6 +132,35 @@ def fixtures(root, transforms=("BP",)):
 
 
 class TimingTests(unittest.TestCase):
+    def test_figure17_complete_inputs(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "UK.bin").write_bytes(bytes(8))
+            with self.assertRaisesRegex(ValueError, "full Table 2 sequence"):
+                system.table_counts(folder)
+            (folder / "UK.bin").write_bytes(bytes(8 * inputs.EXPECTED["UK"][0]))
+            with self.assertRaisesRegex(ValueError, "Input mismatch"):
+                system.table_counts(folder)
+        self.assertEqual(system.MODES, {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"})
+
+    def test_figure17_table2_means_and_labels(self):
+        folder = Path(__file__).parent / "figure17"
+        rows = read(folder / "per_sequence.csv")
+        totals = read(folder / "means.csv")
+        self.assertCountEqual([r["method"] for r in totals], ["Fixed", "Prune-RMQ"])
+        self.assertEqual(len(rows), 2 * len(TABLE))
+        shapes = charts.system(folder).slides[0].shapes
+        labels = [s.text for s in shapes if s.has_text_frame]
+        self.assertEqual(labels.count("(s = 8)"), 3)
+        for total in totals:
+            group = [r for r in rows if r["method"] == total["method"]]
+            self.assertCountEqual([r["dataset"] for r in group], TABLE)
+            for metric, value in total.items():
+                if metric != "method":
+                    self.assertAlmostEqual(float(value), mean(float(r[metric]) for r in group))
+            for key in ("ratio", "write_ns_per_point", "read_ns_per_point"):
+                self.assertIn(format(float(total[key]), ".3f" if key == "ratio" else ".2f"), labels)
+
     def test_figure16_equal_dataset_weights(self):
         folder = Path(__file__).parent / "figure16"
         rows = read(folder / "per_dataset.csv")
