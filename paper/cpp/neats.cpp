@@ -1,4 +1,4 @@
-// NeaTS experiment A. Fit each page independently and pack within model segments.
+// Fit NeaTS models per page and pack offset-coded residuals within each segment.
 #include "segments.hpp"
 #include "packing.hpp"
 using Codec = pfa::neats::compressor<uint32_t, int64_t, double, float, double>;

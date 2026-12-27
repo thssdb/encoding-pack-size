@@ -43,7 +43,7 @@ for each command when repeating a run.
 - [Figure 15](paper/README.md#figure-15) compares Fixed, Prune-Pow2 and
   Prune-RMQ within Sprintz, ALP, LeCo, TS2Diff and NeaTS on all ten complete
   sequences. Fixed uses one width per coding unit. ALP uses double-precision
-  values with `e = f = 0`. NeaTS experiment A uses offset residuals.
+  values with `e = f = 0`. NeaTS uses offset-coded residuals.
 - [Figure 16](paper/README.md#figure-16) compares scalar, SIMD and SIMT
   implementations on all ten complete sequences. The release includes
   the per-dataset means for 50 rounds, the overall means and the renderer.

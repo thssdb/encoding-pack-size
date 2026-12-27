@@ -27,7 +27,7 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 12 | sweep: `means.csv` | BP at seven page capacities, including the Prune-RMQ pruning rate |
 | 13 | search: `search.csv` | BP determination time saved for all sizes and for powers of two |
 | 14 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
-| 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS (experiment A) |
+| 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
 | 16 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
 | 17 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
 
@@ -183,11 +183,11 @@ eliminate all remaining sizes at once.
 
 Use GCC with GNU C++17 and libstdc++ for layouts. The system benchmark requires Linux,
 CMake 3.x, a C++ toolchain, GoogleTest 1.12.1 and a filesystem supporting
-512-byte direct reads. The original builds used GCC 11.4. The build helper
-exports pinned Git objects to a **new** directory, applies the patches there
-and verifies the adapted source hashes. It never checks out a branch in the
-supplied repositories. Full clones or local repositories containing the
-specified objects are needed.
+512-byte direct reads. We used GCC 11.4 for the reported measurements.
+The build helper exports pinned Git objects to a **new** directory,
+applies the patches there and verifies the adapted source hashes. It never
+checks out a branch in the supplied repositories. Full clones or local
+repositories containing the specified objects are needed.
 
 ### Figure 15
 
@@ -222,7 +222,7 @@ Both searches improved the ratio on all ten sequences. The Prune-RMQ gains
 ranged from 6.86% on RF to 78.48% on ON. The percentages in the table compare
 the mean ratios across datasets.
 
-#### NeaTS experiment A
+#### NeaTS with offset-coded residuals
 
 The benchmark covered all 1,005,215,073 integers in the ten Table 2
 sequences. It processed 981,660 pages and 1,034,220 model segments per layout.
@@ -278,7 +278,7 @@ Both write `s - 1` in ten bits and record a width for each pack.
   without sampling. It repeats the last value only in its internal vector
   buffer. The benchmark verifies both eight-bit fields and checks that ALP
   produces no exceptions.
-- [NeaTS A](cpp/neats.cpp) fits models independently on each page. For a
+- [NeaTS](cpp/neats.cpp) fits models independently on each page. For a
   sequence with minimum `lo` and maximum `hi`, the width limit is
   `cap = 1 + bit_length(hi - lo)`. The input shift is
   `2^(cap - 1) - min(0, lo)`. All three layouts preserve segment boundaries,
@@ -289,7 +289,7 @@ Both write `s - 1` in ten bits and record a width for each pack.
   and padding.
 
 The driver checks sequence lengths and hashes. It runs `compare` for ALP,
-LeCo and TS2Diff, then `neats` for experiment A and finally `sprintz`.
+LeCo and TS2Diff, followed by `neats` and `sprintz`.
 Each pass processes 69 contiguous ranges across the ten datasets, with
 up to 16,777,216 values per range. The command above uses 32 physical
 cores on Linux. Omit `--workers 32` for a serial run. Each batch holds up to
