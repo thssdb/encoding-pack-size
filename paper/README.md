@@ -24,12 +24,17 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 3 | prepare: `UK/uk_page5.csv` | Value, width and total bits. For subfigure (b), use sizes 3 times a power of two |
 | 10 | prepare: `histogram.csv` | Optimal BP sizes by dataset. Missing sizes have zero count |
 | 11 | sweep: `per_dataset.csv` | BP ratio, compression time and decompression time at capacity 1024. Subfigure (d) plots the ten-dataset means for each method |
-| 12 | sweep: `means.csv` | BP at seven page capacities, including the Prune-RMQ pruning rate |
-| 13 | search: `search.csv` | BP determination time saved for all sizes and for powers of two |
-| 14 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
-| 15 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
-| 16 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
-| 17 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
+| 12 | fixed: [means.csv](fixed/means.csv) | Seven fixed pack sizes and two per-page methods at capacity 1024 |
+| 13 | sweep: `means.csv` | BP at seven page capacities, including the Prune-RMQ pruning rate |
+| 14 | search: `search.csv` | BP determination time saved for all sizes and for powers of two |
+| 15 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
+| 16 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
+| 17 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
+| 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
+
+Figure numbers follow the current paper. The data directories for the
+pruning breakdown, layouts, SIMD and TsFile retain their original names
+(`figure14` through `figure17`) to keep earlier links working.
 
 ## Input contract
 
@@ -49,7 +54,7 @@ Each command streams the CSVs, checks point counts and hashes the recovered
 little-endian signed int64 values against [the input manifest](inputs.py).
 The first needs no permanent binary files. The second writes the same bytes
 into a new directory (about 7.49 GiB total). Use `--datasets UK ON` for a subset.
-Figure 15 uses all ten sequences in full, including each final partial page.
+Figure 16 uses all ten sequences in full, including each final partial page.
 Refer to each source for its attribution and usage terms.
 
 | Table 2 file | Source / field | Points |
@@ -70,13 +75,14 @@ Refer to each source for its attribution and usage terms.
 ```sh
 python3 -B paper/suite.py prepare target/distributions --input target/table2
 python3 -B paper/suite.py sweep target/sweep --input target/table2
+python3 -B paper/suite.py fixed target/fixed --input target/table2
 python3 -B paper/suite.py search target/search --input target/table2
 ```
 
 For a short run add `--datasets UK` and, for the sweep, `--capacity 1024`.
 By default the sweep runs BP at 128, 256, 512, 1024, 2048,
 4096 and 8192 values per page. For parallel runs on Linux, add
-`--workers 32` to the three commands above. The default is one worker.
+`--workers 32` to the four commands above. The default is one worker.
 Each worker processes a disjoint range and times one method at a time.
 On Linux the launcher chooses distinct physical cores within the allowed
 CPU set and pins workers with `taskset`. The published runs used up to 32
@@ -86,7 +92,7 @@ workers. The launcher times Prune-Pow2 separately under the same settings.
   [predecessor table](cpp/bp/forward.txt) for every run. Entry `s` is on
   line `s + 1`. Zero means that no predecessor is retained.
 * [BP](cpp/bp/codec.hpp) subtracts the page minimum. All four methods
-  pack the same offsets, each of which fits in 63 bits. Fixed uses
+  pack the same offsets, each of which fits in 63 bits. Fixed defaults to
   `s = 8`. [Prune-RMQ](cpp/bp/search.hpp) starts at the page length and
   retains the first minimum it visits. Prune-Pow2 scans powers of two
   without building a sparse table. It chooses the smallest tied power.
@@ -94,7 +100,7 @@ workers. The launcher times Prune-Pow2 separately under the same settings.
   flag, width-field size, widths and payload. A zero-width pack has no payload.
   Only the end of the page is padded to a byte. The sweep checks all page costs
   against exhaustive search over the appropriate candidate set, verifies byte
-  counts and decodes every page. For Figure 14, each skipped candidate counts
+  counts and decodes every page. For Figure 15, each skipped candidate counts
   only toward the first rule that eliminates it. Divide each rule's count by
   the total candidates for that dataset and method. A page of length `n`
   contributes `n` candidates to Prune-RMQ and `floor(log2(n)) + 1` to
@@ -111,7 +117,7 @@ workers. The launcher times Prune-Pow2 separately under the same settings.
   Figure 11(d) plots the dataset means. The file
   `prune_rmq_vs_baselines.csv` uses ratios of means. A negative time saving
   indicates a slowdown.
-* Figure 13 measures pack size determination time on shifted BP values.
+* Figure 14 measures pack size determination time on shifted BP values.
   It includes width computation and index construction when needed. Both power-of-two
   variants cache widths. The stacked contributions are
   `(All - Prune) / All` and `(Prune - Prune-RMQ) / All`. The restricted
@@ -125,26 +131,26 @@ have zero frequency and are omitted on the logarithmic axis.
 
 [plot.py](plot.py) takes figure numbers in manuscript order and reads only
 the summaries listed above. It does not fetch measurements or rerun benchmarks.
-For example, after running the three in-memory experiments on all ten inputs:
+For example, after running the four in-memory experiments on all ten inputs:
 
 ```sh
-python3 -B paper/plot.py 2 3 10 11 12 13 14 --out target/in-memory-figures
+python3 -B paper/plot.py 2 3 10 11 12 13 14 15 --out target/in-memory-figures
 ```
 
-After the C++ runs below, render Figures 15–17, or omit the numbers to
-render all ten figures. Supply the same system output directory used for the
+After the C++ runs below, render Figures 16–18, or omit the numbers to
+render all eleven figures. Supply the same system output directory used for the
 TsFile run.
 
 ```sh
-python3 -B paper/plot.py 15 16 17 --system /path/to/new-nvme-output --out target/cpp-figures
+python3 -B paper/plot.py 16 17 18 --system /path/to/new-nvme-output --out target/cpp-figures
 python3 -B paper/plot.py --system /path/to/new-nvme-output --out target/all-figures
 ```
 
-The default `--root target` contains `distributions`, `sweep`, `search`,
+The default `--root target` contains `distributions`, `sweep`, `fixed`, `search`,
 `layout-run`, `simd` and `system-run`. Override individual directories with
-`--prepare`, `--sweep`, `--search`, `--layouts`, `--simd` and `--system`.
-Figure 16 defaults to the bundled data when the simd directory is absent.
-Use the full seven-capacity sweep for Figure 12. A subset run produces
+`--prepare`, `--sweep`, `--fixed`, `--search`, `--layouts`, `--simd` and `--system`.
+Figures 12 and 17 use the bundled means when their default directories are absent.
+Use the full seven-capacity sweep for Figure 13. A subset run produces
 subset means, not paper-wide means.
 
 - `--pptx-only` needs just the Python packages. Each slide is a group of
@@ -159,13 +165,38 @@ subset means, not paper-wide means.
   `python3 -B paper/plot.py 2 --prepare target/paper-smoke --out target/synthetic-figure --pptx-only`.
   This exercises the plot pipeline, not the paper distribution.
 
-### Figure 14
+### Figure 12
+
+[The seven fixed sizes](fixed/means.csv) are 8, 16, 32, 64, 128, 256 and 512.
+Every page holds at most 1024 values. Bars show fixed sizes. The two dashed
+lines show Prune-Pow2 and Prune-RMQ, which choose a size per page.
+Redraw the figure from the reported results with the following command.
+
+```sh
+python3 -B paper/plot.py 12 --fixed paper/fixed --out target/figure12
+```
+
+The `fixed` task compiles the same C++20 encoder once per fixed size.
+For each input range it shuffles these builds and runs them sequentially.
+The size-8 build also measures Prune-RMQ. Prune-Pow2 runs in a separate
+pass with the same page capacity and warmup policy. Both searches retain
+their original candidate sets, including 1024 for full pages.
+
+[The 90 dataset and method pairs](fixed/per_dataset.csv) cover all ten
+sequences, including partial pages. We use 64 bits per input value and count
+headers, widths and byte padding in the compressed size. Compression and
+decompression each run for 50 timed rounds. The reported results give
+each dataset equal weight. Figure 12 uses an independent run. Fixed at 8,
+Prune-Pow2 and Prune-RMQ produce the same byte counts as in Figure 11 on
+every dataset. Their timings can differ between runs.
+
+### Figure 15
 
 The [20 reported bars](figure14/per_dataset.csv) contain percentages for
 both methods across the ten datasets. Recreate the chart directly with
 
 ```sh
-python3 -B paper/plot.py 14 --sweep paper/figure14 --out target/figure14-reference --pptx-only
+python3 -B paper/plot.py 15 --sweep paper/figure14 --out target/figure15-reference --pptx-only
 ```
 
 | Candidate set | Integer multiples | Lower bounds | Monotonicity | Total pruned |
@@ -189,16 +220,16 @@ applies the patches there and verifies the adapted source hashes. It never
 checks out a branch in the supplied repositories. Full clones or local
 repositories containing the specified objects are needed.
 
-### Figure 15
+### Figure 16
 
-Figure 15 compares three bit-packing layouts within each of five compression
+Figure 16 compares three bit-packing layouts within each of five compression
 algorithms. To redraw it from the [reported means](figure15/means.csv), use
 the Python packages in `requirements.txt` and run the following command from
 the repository root. Omit `--pptx-only` for PDF, EPS and PNG export with the
 [plotting tools](#plotting).
 
 ```sh
-python3 -B paper/plot.py 15 --layouts paper/figure15 --out target/figure15-reference --pptx-only
+python3 -B paper/plot.py 16 --layouts paper/figure15 --out target/figure16-reference --pptx-only
 ```
 
 #### Sprintz residual packing
@@ -253,7 +284,7 @@ git clone https://github.com/and-gue/NeaTS.git target/NeaTS
 python3 -B paper/cpp/build.py layouts target/ALP target/LeCo target/NeaTS target/layouts
 python3 -B paper/test_layouts.py target/layouts target/table2
 python3 -B paper/layouts.py target/layouts target/table2 target/layout-run --workers 32
-python3 -B paper/plot.py 15 --layouts target/layout-run --out target/figure15
+python3 -B paper/plot.py 16 --layouts target/layout-run --out target/figure16
 ```
 
 [build.py](cpp/build.py) pins ALP to `31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce`,
@@ -312,7 +343,7 @@ The driver saves 150 rows in `per_dataset.csv`. Each of the 15 rows in
 equal weight. Compare the ratio and encoding time columns with the
 [figure data](figure15/means.csv). Timings depend on the system and load.
 
-### Figure 16
+### Figure 17
 
 Redraw the SIMD and SIMT comparison from the [12 overall means](figure16/timings.csv).
 The [per-dataset table](figure16/per_dataset.csv) gives the 50-round means
@@ -322,7 +353,7 @@ CUDA build are outside this release.
 
 ```sh
 python3 -B paper/test_plots.py
-python3 -B paper/plot.py 16 --simd paper/figure16 --out target/figure16
+python3 -B paper/plot.py 17 --simd paper/figure16 --out target/figure17
 ```
 
 Each of the 50 rounds processes every sequence once. Each CPU measurement
@@ -340,7 +371,7 @@ Subfigure (c) uses CPU decoding for FastLanes and SIMDComp. G-ALP decoding
 uses one or 32 active lanes per warp and includes transfers both ways
 between the host and an NVIDIA A100.
 
-### Figure 17
+### Figure 18
 
 The [per-sequence results](figure17/per_sequence.csv) cover both methods
 on the ten complete [Table 2 inputs](#input-contract). The chart uses the
@@ -348,7 +379,7 @@ on the ten complete [Table 2 inputs](#input-contract). The chart uses the
 use the following command.
 
 ```sh
-python3 -B paper/plot.py 17 --system paper/figure17 --out target/figure17 --pptx-only
+python3 -B paper/plot.py 18 --system paper/figure17 --out target/figure18 --pptx-only
 ```
 
 To remeasure on Linux, prepare `target/table2` once as described in
@@ -362,7 +393,7 @@ git init -q target/apache
 git -C target/apache fetch --depth=1 https://github.com/apache/tsfile.git 0157b8a4dc7ada165106d231e9170d629ad80853
 python3 -B paper/cpp/build.py system target/apache target/system
 python3 -B paper/system.py target/system/cpp/build/test/lib/TsFile_Test target/table2 /path/to/new-nvme-output --cpu 51 --read-cpu 48
-python3 -B paper/plot.py 17 --system /path/to/new-nvme-output --out target/figure17-new --pptx-only
+python3 -B paper/plot.py 18 --system /path/to/new-nvme-output --out target/figure18-new --pptx-only
 ```
 
 Use available CPU IDs on your host. We pinned the write phase to CPU 51

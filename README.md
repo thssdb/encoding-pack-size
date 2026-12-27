@@ -2,10 +2,11 @@
 
 This repository contains the [Table 2 integer sequences](TestData/), the
 [experiments and reproduction guide](paper/README.md), and the
-[plotting entry point](paper/plot.py) for Figures 2, 3 and 10–17.
+[plotting entry point](paper/plot.py) for Figures 2, 3 and 10–18.
 The main BP experiments compare Fixed (`s = 8`), Prune-Pow2, All and Prune-RMQ.
 Figure 11(d) plots mean compression time against mean compression ratio.
-Figure 15 compares three layouts within each of five compression algorithms.
+Figure 12 varies the fixed pack size from 8 to 512 on 1024-value pages.
+Figure 16 compares three layouts within each of five compression algorithms.
 We measure compression and decompression 50 times each. We average each
 operation separately and give each dataset equal weight.
 
@@ -38,25 +39,30 @@ for each command when repeating a run.
   all ten benchmark inputs (8,041,720,584 bytes). See the [source table](paper/README.md#input-contract).
 - [Run the benchmarks](paper/README.md#in-memory-experiments), then
   [render the figures](paper/README.md#plotting) from the generated summaries.
-- [Figure 14](paper/figure14/per_dataset.csv) breaks down the pruning rates
+- [Figure 12](paper/README.md#figure-12) compares seven fixed sizes with
+  Prune-Pow2 and Prune-RMQ. The [per-dataset results](paper/fixed/per_dataset.csv)
+  and [nine means](paper/fixed/means.csv) cover the same ten full sequences as Figure 11.
+- [Figure 15](paper/figure14/per_dataset.csv) breaks down the pruning rates
   of Prune-RMQ and Prune-Pow2 by rule. Each method uses its own candidate count.
-- [Figure 15](paper/README.md#figure-15) compares Fixed, Prune-Pow2 and
+- [Figure 16](paper/README.md#figure-16) compares Fixed, Prune-Pow2 and
   Prune-RMQ within Sprintz, ALP, LeCo, TS2Diff and NeaTS on all ten complete
   sequences. Fixed uses one width per coding unit. ALP uses double-precision
   values with `e = f = 0`. NeaTS uses offset-coded residuals.
-- [Figure 16](paper/README.md#figure-16) compares scalar, SIMD and SIMT
+- [Figure 17](paper/README.md#figure-17) compares scalar, SIMD and SIMT
   implementations on all ten complete sequences. The release includes
   the per-dataset means for 50 rounds, the overall means and the renderer.
-- [Figure 17](paper/README.md#figure-17) compares Fixed (`s = 8`) and
+- [Figure 18](paper/README.md#figure-18) compares Fixed (`s = 8`) and
   Prune-RMQ for Sprintz in TsFile on all ten complete Table 2 sequences.
   We measure writes and reads separately for 50 rounds each. The release
   includes [per-sequence results](paper/figure17/per_sequence.csv) and
   [overall means](paper/figure17/means.csv).
 
-Redraw Figures 11–17 from the reported data without running the benchmarks.
+Redraw Figures 11–18 from the reported data without running the benchmarks.
+The figure numbers follow the paper. Existing data directories retain their
+original names to preserve published links.
 
 ```sh
-python3 -B paper/plot.py 11 12 13 14 15 16 17 --sweep paper/sweep --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
+python3 -B paper/plot.py 11 12 13 14 15 16 17 18 --fixed paper/fixed --sweep paper/sweep --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
 ```
 
 For a new measurement, follow the [reproduction guide](paper/README.md).

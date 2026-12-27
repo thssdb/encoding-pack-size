@@ -1,4 +1,4 @@
-"""Check the Figure 15 Sprintz and NeaTS adapters on boundary pages and small known streams."""
+"""Check the Figure 16 Sprintz and NeaTS adapters on boundary pages and small known streams."""
 from argparse import ArgumentParser
 import csv
 from pathlib import Path

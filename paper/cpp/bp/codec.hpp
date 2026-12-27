@@ -1,6 +1,10 @@
 #pragma once
 #include "search.hpp"
+#ifndef BP_FIXED_SIZE
+#define BP_FIXED_SIZE 8
+#endif
 namespace pack {
+static_assert(BP_FIXED_SIZE >= 8 && BP_FIXED_SIZE <= 512 && std::has_single_bit(unsigned(BP_FIXED_SIZE)));
 static_assert(std::endian::native == std::endian::little);
 template <class T> inline void store(B *p, T x) { std::memcpy(p, &x, sizeof x); }
 template <class T> inline T read(const B *p) {
@@ -65,7 +69,7 @@ struct Reader {
 inline Stream bp_encode(Work &w, const int64_t *raw, int n, int cap, Method method) {
     U base = w.transform(raw, n);
     w.widths(w.x, n);
-    const int s = method == Fixed ? 8 : w.select(method).s;
+    const int s = method == Fixed ? BP_FIXED_SIZE : w.select(method).s;
     int count = 0, field = std::countr_zero(unsigned(cap));
     int bits = 71 + field * 2;
     for (int i = 0; i < n; i += s) {

@@ -13,7 +13,7 @@ from pptx.enum.text import PP_ALIGN
 import drawing as art
 from drawing import new, line, pt
 from common import TABLE, check, read
-from suite import CAPS, NAMES
+from suite import CAPS, NAMES, FIXED_METRICS, FIXED_SIZES
 
 FONT, TICK = 8.05, 7.5
 METHODS = tuple(NAMES.values())
@@ -347,6 +347,55 @@ def histogram(folder):
             yy = it + ih * (1 - v / 100)
             line(il - 1, yy, il, yy, weight=0.25)
             label(il - 7.3, yy, str(v), w=11, right=True, size=6.6)
+    return deck
+
+
+def fixed_sizes(folder):
+    """Seven fixed-size bars and two per-page references at capacity 1024."""
+    methods = [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]
+    rows = indexed(read(folder / "means.csv"), ("method",), methods)
+    deck = new(249, 107)
+    colors = ("727272", "D62728")
+
+    def dashed(x, y, width, index, tag):
+        # Offset the dashes to keep both methods visible when their means coincide.
+        for k in range(ceil(width / 5.8)):
+            start = 5.8*k + 2.9*index
+            if start < width:
+                line(x + start, y, x + min(width, start + 2.25), y, colors[index], 0.9)
+                art.shapes[-1].name = tag
+
+    bar(18, 3.2, 17, 5.2, COLORS[0], 0, "Fixed legend")
+    label(53, 5.6, "BP (Fixed)", size=7.3, w=36)
+    for i, x in enumerate((76, 158)):
+        dashed(x, 5.8, 17, i, methods[7+i] + " legend")
+        label(x + 46, 5.6, f"BP ({methods[7+i]})", size=7.3, w=59)
+
+    titles = ("(a) Compression ratio", "(b) Compression time", "(c) Decompression time")
+    for i, (left, key) in enumerate(zip((20, 101, 182), FIXED_METRICS)):
+        values = [number(rows[m,], key) for m in methods]
+        check(min(values) > 0, f"Expected positive {key}")
+        step = (2, 5, 0.5)[i]
+        high = (10, 20, 2.5)[i]
+        if max(values) >= high:
+            step = spacing(max(values))
+            high = (floor(max(values) / step) + 1)*step
+        label(left + 30, 20, titles[i], size=7.15, w=80)
+        frame(left, 27, 60, 56)
+        label(left - 15.7, 55, "Time (ns/point)" if i else "Compression ratio", size=7, angle=270, w=60)
+        for tick in range(round(high / step) + 1):
+            y = 83 - 56*tick*step/high
+            line(left - 1.3, y, left, y, weight=0.34)
+            label(left - 7.8, y, f"{tick*step:g}", size=6.75, w=10, right=True)
+        for j, size in enumerate(FIXED_SIZES):
+            x = left + (j + 0.6)*60/7.2
+            height = 56*values[j]/high
+            bar(x - 2.8, 83 - height, 5.6, height, COLORS[0], 0, f"Fixed-{size} {key}")
+            line(x, 83, x, 84.3, weight=0.34)
+            label(x, 90, str(size), size=6.75, angle=303, w=13)
+        label(left + 30, 101, "Pack size *s*", size=7.2, w=53)
+        for j, method in enumerate(methods[-2:]):
+            dashed(left, 83 - 56*values[7+j]/high, 60, j, f"{method} {key}")
     return deck
 
 

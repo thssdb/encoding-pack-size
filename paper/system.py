@@ -1,4 +1,4 @@
-"""Figure 17: separate synchronous writes and one-pass direct reads on Linux."""
+"""Figure 18: separate synchronous writes and one-pass direct reads on Linux."""
 from argparse import ArgumentParser
 from pathlib import Path
 from statistics import mean

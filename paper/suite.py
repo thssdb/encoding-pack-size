@@ -3,6 +3,7 @@ import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from math import fsum
 import os
 from pathlib import Path
 import random
@@ -15,7 +16,10 @@ from common import TABLE, check, inputs, means, write
 HERE = Path(__file__).resolve().parent
 BP = HERE / "cpp/bp"
 CAPS = (1024, 128, 256, 512, 2048, 4096, 8192)
+FIXED_SIZES = (8, 16, 32, 64, 128, 256, 512)
+FIXED_METRICS = ("compression_ratio", "encode_ns_per_point", "decode_ns_per_point")
 SHARD = 4 * 1024 * 1024
+ROUNDS = 50
 NAMES = {"FIXED": "Fixed", "POWERS2_PRUNE": "Prune-Pow2", "ALL": "All", "PRUNE_RMQ": "Prune-RMQ"}
 # Numeric indices follow the method order in bench.cpp.
 BP_METHODS = ("Fixed", "All", "Prune-Pow2", "Prune-RMQ")
@@ -25,11 +29,11 @@ METRICS = ("ratio", "encode_ns_per_point", "decode_ns_per_point", "pruned_pct",
            "multiples_pct", "bounds_pct", "monotonicity_pct")
 
 
-def compile_bp(out):
-    binary = out.resolve() / "bp"
+def compile_bp(out, size=8):
+    binary = out.resolve() / ("bp" if size == 8 else f"bp-{size}")
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++20", "-march=native", "-O3",
                     "-fno-omit-frame-pointer", "-Wall", "-Wextra", "-Wpedantic",
-                    BP / "bench.cpp", "-o", binary], check=True)
+                    f"-DBP_FIXED_SIZE={size}", BP / "bench.cpp", "-o", binary], check=True)
     return [binary, BP / "forward.txt"]
 
 
@@ -81,7 +85,7 @@ def measure(process, variants, seed, smoke, dest):
     with dest.open("x", newline="") as raw:
         writer = csv.writer(raw)
         writer.writerow(("round", "phase", "method", "batches", "ns"))
-        for r in range(50):
+        for r in range(ROUNDS):
             rng.shuffle(variants)
             for phase, index in variants:
                 name = (SEARCH if phase == "S" else BP_METHODS)[index]
@@ -92,7 +96,7 @@ def measure(process, variants, seed, smoke, dest):
     return totals
 
 
-def partition(command, job, cpu, modes, smoke, out):
+def partition(command, job, cpu, modes, smoke, out, fixed_size=None):
     label, path, offset, n, cap, seq = job
     prefix = [] if cpu is None else ["taskset", "-c", str(cpu)]
     cmd = prefix + command + [path, str(offset), str(n), str(cap)]
@@ -116,6 +120,11 @@ def partition(command, job, cpu, modes, smoke, out):
         variants = []
         if "sweep" in modes:
             variants += [(op, i) for op in ("E", "D") for i in range(4)]
+        if fixed_size is not None:
+            indices = (0, 3) if fixed_size == 8 else (0,)
+            variants += [(op, i) for op in ("E", "D") for i in indices]
+        if "pow2" in modes:
+            variants += [(op, 2) for op in ("E", "D")]
         if "search" in modes:
             variants += [("S", i) for i in range(6)]
         times = Counter()
@@ -123,11 +132,56 @@ def partition(command, job, cpu, modes, smoke, out):
         for special in (False, True):
             subset = [(op, i) for op, i in variants if (i == (5 if op == "S" else 2)) == special]
             if subset:
-                dest = out / label / f"{offset}_{cap}_{'pow2' if special else 'base'}.csv"
+                suffix = f"fixed-{fixed_size}" if fixed_size else ("pow2" if special else "base")
+                dest = out / label / f"{offset}_{cap}_{suffix}.csv"
                 times.update(measure(p, subset, 20261225+cap+seq, smoke, dest))
         p.stdin.close()
         check(p.wait() == 0, "C++ worker failed")
     return label, cap, hist, ties, counts, times
+
+
+def fixed_comparison(out, datasets, jobs, cpus, baseline):
+    """Figure 12. Vary only the compiled fixed size, keeping 1024-value pages."""
+    commands = {s: baseline if s == 8 else compile_bp(out, s) for s in FIXED_SIZES}
+
+    def worker(i, restricted):
+        results = []
+        for job in jobs[i::len(cpus)]:
+            order = list(FIXED_SIZES)
+            random.Random(20261225 + job[4] + job[5]).shuffle(order)
+            for size in ([None] if restricted else order):
+                cmd = baseline if restricted else commands[size]
+                modes = {"pow2"} if restricted else set()
+                label, _, _, _, counts, times = partition(cmd, job, cpus[i], modes, False, out, size)
+                for name in sorted({key[1] for key in times}):
+                    method = f"Fixed-{size}" if name == "Fixed" else name
+                    durations = [times[phase, name, r] for phase in ("E", "D") for r in range(ROUNDS)]
+                    check(min(durations) > 0, "missing fixed comparison round")
+                    results.append((label, method, counts[name]["compressed_bytes"], durations))
+        return results
+
+    parts = defaultdict(list)
+    with ThreadPoolExecutor(max_workers=len(cpus)) as pool:
+        for restricted in (False, True):
+            futures = [pool.submit(worker, i, restricted) for i in range(len(cpus))]
+            for future in futures:
+                for label, method, length, durations in future.result():
+                    parts[label, method].append((length, durations))
+
+    rows = []
+    for label, path in datasets:
+        n = path.stat().st_size // 8
+        methods = [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]
+        for method in methods:
+            group = parts[label, method]
+            check(len(group) == (n + SHARD - 1) // SHARD, "missing input range")
+            size = sum(length for length, _ in group)
+            rounds = [fsum(t) / n for t in zip(*(times for _, times in group), strict=True)]
+            rows.append(dict(dataset=label, method=method, n=n, compressed_bytes=size,
+                             compression_ratio=8*n/size, encode_ns_per_point=mean(rounds[:ROUNDS]),
+                             decode_ns_per_point=mean(rounds[ROUNDS:])))
+    write(out / "per_dataset.csv", rows)
+    write(out / "means.csv", means(rows, ("method",), FIXED_METRICS))
 
 
 def summarize(label, n, cap, parts, modes):
@@ -143,7 +197,7 @@ def summarize(label, n, cap, parts, modes):
     check(sum(hist.values()) == (n + cap - 1) // cap, "missing pages")
 
     def avg(phase, method):
-        values = [times[phase, method, r] for r in range(50)]
+        values = [times[phase, method, r] for r in range(ROUNDS)]
         check(min(values) > 0, "missing round")
         return mean(values) / n
 
@@ -195,7 +249,7 @@ def comparisons(averages):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=("smoke", "prepare", "sweep", "search"))
+    parser.add_argument("task", choices=("smoke", "prepare", "sweep", "fixed", "search"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--capacity", choices=CAPS, type=int)
@@ -232,6 +286,8 @@ def main():
             for offset in range(0, n, SHARD):
                 jobs.append((label, path, offset, min(SHARD, n-offset), cap, len(jobs)+1))
         jobs.sort(key=lambda job: -job[3])
+        if args.task == "fixed":
+            return fixed_comparison(out, datasets, jobs, cpus, command)
 
         def worker(i):
             return [partition(command, j, cpus[i], modes, smoke, out) for j in jobs[i::len(cpus)]]

@@ -1,4 +1,4 @@
-"""Figure 15: compare scalar residual layouts on complete Table 2 sequences."""
+"""Figure 16: compare scalar residual layouts on complete Table 2 sequences."""
 from argparse import ArgumentParser
 import csv
 from hashlib import sha256
@@ -39,7 +39,7 @@ def neats_parameters(file, expected_hash):
 
 
 def normalize_neats(row, offset, count):
-    """Normalize the NeaTS stream counters to the common Figure 15 schema."""
+    """Normalize the NeaTS stream counters to the common Figure 16 schema."""
     check(row["group"] == "A" and int(row["offset"]) == offset
           and int(row["pages"]) == (count + 1023) // 1024, "wrong NeaTS group or range")
     bits = sum(int(row[k]) for k in ("header_bits", "descriptor_bits", "payload_bits", "pad_bits"))

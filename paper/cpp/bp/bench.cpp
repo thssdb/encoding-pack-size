@@ -21,6 +21,7 @@ struct Sample {
 
     void prepare(const char *path, size_t start, int n, int capacity) {
         require(std::find(std::begin(caps), std::end(caps), capacity) != std::end(caps), "capacity");
+        require(BP_FIXED_SIZE <= capacity, "fixed pack size exceeds page capacity");
         require(n > 0 && n <= (1 << 22) && start % capacity == 0, "input range");
         cap = capacity;
         points = n;
@@ -113,7 +114,7 @@ void tests() {
     Work w;
     Profile p;
     auto test = [&](const std::vector<int64_t> &a) {
-        int n = a.size(), cap = max(128, int(std::bit_ceil(unsigned(n))));
+        int n = a.size(), cap = max({128, BP_FIXED_SIZE, int(std::bit_ceil(unsigned(n)))});
         w.transform(a.data(), n);
         w.widths(w.x, n);
         auto exact = w.select(All), power = w.select(PowerAll);

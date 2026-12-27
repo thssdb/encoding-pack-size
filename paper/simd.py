@@ -1,4 +1,4 @@
-"""Figure 16. Draw scalar, SIMD and SIMT measurements as editable shapes."""
+"""Figure 17. Draw scalar, SIMD and SIMT measurements as editable shapes."""
 
 import math
 from pptx import Presentation

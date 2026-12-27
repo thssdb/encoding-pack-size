@@ -13,19 +13,21 @@ from common import check
 
 
 FOLDERS = dict(
-    prepare="distributions", sweep="sweep", search="search", layouts="layout-run", simd="simd", system="system-run"
+    prepare="distributions", sweep="sweep", fixed="fixed", search="search",
+    layouts="layout-run", simd="simd", system="system-run"
 )
 FIGURES = {
     2: ("optimal_pack_size_distribution", "prepare", charts.frequency),
     3: ("pack_cost_panels", "prepare", charts.cost),
     10: ("optimal_pack_size_per_dataset", "prepare", charts.histogram),
     11: ("pack_methods", "sweep", charts.comparison),
-    12: ("bp_vary_page_size", "sweep", partial(charts.comparison, sweep=True)),
-    13: ("bp_search_stacked", "search", charts.search),
-    14: ("pruning_rate", "sweep", charts.pruning),
-    15: ("codec_layout", "layouts", charts.layouts_figure),
-    16: ("simd_gpu", "simd", simd.build),
-    17: ("system_compare", "system", charts.system),
+    12: ("bp_fixed_pack_sizes", "fixed", charts.fixed_sizes),
+    13: ("bp_vary_page_size", "sweep", partial(charts.comparison, sweep=True)),
+    14: ("bp_search_stacked", "search", charts.search),
+    15: ("pruning_rate", "sweep", charts.pruning),
+    16: ("codec_layout", "layouts", charts.layouts_figure),
+    17: ("simd_gpu", "simd", simd.build),
+    18: ("system_compare", "system", charts.system),
 }
 
 
@@ -78,7 +80,7 @@ def export(out, decks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("figures", nargs="*", type=int, help="Default: 2 3 10 11 12 13 14 15 16 17")
+    parser.add_argument("figures", nargs="*", type=int, help="Default: " + " ".join(map(str, FIGURES)))
     parser.add_argument("--root", type=Path, default=Path("target"))
     parser.add_argument("--out", type=Path, default=Path("target/figures"), help="New output directory")
     parser.add_argument("--pptx-only", action="store_true")
@@ -94,8 +96,8 @@ def main():
     for number in numbers:
         stem, group, draw = FIGURES[number]
         src = getattr(args, group) or args.root / FOLDERS[group]
-        if number == 16 and not src.exists() and not args.simd:
-            src = Path(__file__).resolve().parent / "figure16"
+        if group in ("simd", "fixed") and not src.exists() and not getattr(args, group):
+            src = Path(__file__).resolve().parent / ("figure16" if group == "simd" else "fixed")
         print(f"Fig. {number}: {src} -> {stem}", flush=True)
         deck = draw(src)
         path = out / (stem + ".pptx")

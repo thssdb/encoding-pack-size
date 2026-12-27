@@ -21,7 +21,7 @@ import drawing
 import inputs
 import system
 from plot import FIGURES, FOLDERS
-from suite import CAPS, NAMES, SEARCH, savings, summarize
+from suite import CAPS, FIXED_METRICS, FIXED_SIZES, NAMES, SEARCH, savings, summarize
 
 
 class InputTests(unittest.TestCase):
@@ -51,6 +51,7 @@ def fixtures(root, transforms=("BP",)):
     for sub in FOLDERS.values():
         (root / sub).mkdir()
     shutil.copyfile(Path(__file__).parent / "figure16/timings.csv", root / "simd/timings.csv")
+    shutil.copyfile(Path(__file__).parent / "fixed/means.csv", root / "fixed/means.csv")
     dist = root / "distributions"
     (dist / "UK").mkdir()
     write(
@@ -132,7 +133,7 @@ def fixtures(root, transforms=("BP",)):
 
 
 class TimingTests(unittest.TestCase):
-    def test_figure17_complete_inputs(self):
+    def test_figure18_complete_inputs(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "UK.bin").write_bytes(bytes(8))
@@ -143,7 +144,7 @@ class TimingTests(unittest.TestCase):
                 system.table_counts(folder)
         self.assertEqual(system.MODES, {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"})
 
-    def test_figure17_table2_means_and_labels(self):
+    def test_figure18_table2_means_and_labels(self):
         folder = Path(__file__).parent / "figure17"
         rows = read(folder / "per_sequence.csv")
         totals = read(folder / "means.csv")
@@ -161,7 +162,7 @@ class TimingTests(unittest.TestCase):
             for key in ("ratio", "write_ns_per_point", "read_ns_per_point"):
                 self.assertIn(format(float(total[key]), ".3f" if key == "ratio" else ".2f"), labels)
 
-    def test_figure16_equal_dataset_weights(self):
+    def test_figure17_equal_dataset_weights(self):
         folder = Path(__file__).parent / "figure16"
         rows = read(folder / "per_dataset.csv")
         totals = read(folder / "timings.csv")
@@ -193,6 +194,41 @@ class TimingTests(unittest.TestCase):
 
 
 class PlotTests(unittest.TestCase):
+    def test_fixed_pack_size_results(self):
+        folder = Path(__file__).parent / "fixed"
+        methods = [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]
+        rows = charts.indexed(read(folder / "per_dataset.csv"), ("dataset", "method"), TABLE, methods)
+        baseline = {(r["dataset"], r["method"]): r for r in read(folder.parent / "sweep/per_dataset.csv")
+                    if r["capacity"] == "1024" and r["transform"] == "BP"}
+        for (dataset, method), row in rows.items():
+            n = inputs.EXPECTED[dataset][0]
+            self.assertEqual(int(row["n"]), n)
+            self.assertAlmostEqual(float(row["compression_ratio"]), 8*n/int(row["compressed_bytes"]))
+            other = "Fixed" if method == "Fixed-8" else method
+            if other in NAMES.values():
+                self.assertEqual(row["compressed_bytes"], baseline[dataset, other]["compressed_bytes"])
+        totals = charts.indexed(read(folder / "means.csv"), ("method",), methods)
+        for method in methods:
+            for metric in FIXED_METRICS:
+                expected = mean(float(rows[d, method][metric]) for d in TABLE)
+                self.assertAlmostEqual(float(totals[method,][metric]), expected)
+
+    def test_figure12_geometry(self):
+        folder = Path(__file__).parent / "fixed"
+        shapes = charts.fixed_sizes(folder).slides[0].shapes
+        for metric, ceiling in zip(FIXED_METRICS, (10, 20, 2.5)):
+            for row in read(folder / "means.csv"):
+                tag = f"{row['method']} {metric}"
+                items = [shape for shape in shapes if shape.name == tag]
+                height = 56 * float(row[metric]) / ceiling
+                if row["method"].startswith("Fixed-"):
+                    self.assertEqual(len(items), 1)
+                    self.assertAlmostEqual(items[0].height.pt / drawing.SCALE, height, places=4)
+                else:
+                    self.assertGreater(len(items), 1)
+                    for item in items:
+                        self.assertAlmostEqual(item.top.pt / drawing.SCALE, 83 - height, places=4)
+
     def test_figure2_uses_pooled_percentages(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -208,7 +244,7 @@ class PlotTests(unittest.TestCase):
             self.assertGreater(bars["BP 1-16: 75.0%"], bars["BP 17-32: 25.0%"])
 
     def test_all_figures(self):
-        self.assertEqual(list(FIGURES), [2, 3, *range(10, 18)])
+        self.assertEqual(list(FIGURES), [2, 3, *range(10, 19)])
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixtures(root)
@@ -220,7 +256,7 @@ class PlotTests(unittest.TestCase):
                     slides = Presentation(path).slides
                     self.assertEqual(len(slides), 1)
                     elements = slides[0].shapes[0].shapes
-                    if number == 16:
+                    if number == 17:
                         legend = elements[0].shapes
                         labels = [s.text for s in legend if s.has_text_frame]
                         self.assertIn("Determination time", labels)
@@ -228,15 +264,15 @@ class PlotTests(unittest.TestCase):
                         self.assertEqual(len(elements), 4)
                     else:
                         self.assertGreater(len(elements), 20)
-                    if number == 13:
+                    if number == 14:
                         self.assertIn("Determination time saved (%)", [s.name for s in elements])
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
-                    if number == 15:
+                    if number == 16:
                         bars = [s.name for s in elements if s.name.startswith("NeaTS, ")]
                         self.assertEqual(len(bars), 9)
                         self.assertEqual(sum(name.endswith(" upper") for name in bars), 3)
                         self.assertEqual(sum(name.endswith(" lower") for name in bars), 3)
-                    if number == 14:
+                    if number == 15:
                         for method in ("Prune-Pow2", "Prune-RMQ"):
                             tags = [s.name for s in elements if s.name.startswith(f"BP ({method})")]
                             self.assertEqual(len(tags), (2 if method == "Prune-Pow2" else 3) * len(TABLE))
@@ -251,13 +287,13 @@ class PlotTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixtures(root, transforms=("BP", "Sprintz"))
-            for number in (2, 10, 11, 12, 14):
+            for number in (2, 10, 11, 13, 15):
                 with self.subTest(number=number):
                     _, group, draw = FIGURES[number]
                     deck = draw(root / FOLDERS[group])
                     self.assertFalse(any("Sprintz" in s.name for s in deck.slides[0].shapes))
 
-    def test_reported_figure14(self):
+    def test_reported_figure15(self):
         folder = Path(__file__).resolve().parent / "figure14"
         deck = charts.pruning(folder)
         bars = {s.name: s for s in deck.slides[0].shapes if s.name.startswith("BP (")}
@@ -273,7 +309,7 @@ class PlotTests(unittest.TestCase):
                                            places=4)
         self.assertFalse(bars)
 
-    def test_reported_figure15(self):
+    def test_reported_figure16(self):
         folder = Path(__file__).resolve().parent / "figure15"
         deck = charts.layouts_figure(folder)
         labels = {s.text for s in deck.slides[0].shapes if s.has_text_frame}

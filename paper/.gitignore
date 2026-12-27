@@ -3,6 +3,8 @@ __pycache__/
 *.csv
 !/sweep/means.csv
 !/sweep/per_dataset.csv
+!/fixed/means.csv
+!/fixed/per_dataset.csv
 !/search/search.csv
 !/figure14/per_dataset.csv
 !/figure15/means.csv
