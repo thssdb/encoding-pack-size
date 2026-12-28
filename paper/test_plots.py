@@ -269,6 +269,9 @@ class PlotTests(unittest.TestCase):
                         self.assertEqual(len(elements), 4)
                     else:
                         self.assertGreater(len(elements), 20)
+                    if number in (14, 15):
+                        self.assertEqual(deck.slide_width, drawing.pt(248))
+                        self.assertEqual(deck.slide_height, drawing.pt(97))
                     if number == 14:
                         self.assertIn("Determination time saved (%)", [s.name for s in elements])
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
@@ -310,7 +313,7 @@ class PlotTests(unittest.TestCase):
                 if value == 0:
                     self.assertNotIn(tag, bars)
                 else:
-                    self.assertAlmostEqual(bars.pop(tag).height.pt / drawing.SCALE, 66 * value / 100,
+                    self.assertAlmostEqual(bars.pop(tag).height.pt / drawing.SCALE, 44 * value / 100,
                                            places=4)
         self.assertFalse(bars)
 

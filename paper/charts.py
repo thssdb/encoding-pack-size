@@ -534,28 +534,28 @@ def search(folder):
             "Inconsistent search savings",
         )
     PRUNE, RMQ = COLORS[0], COLORS[2]
-    deck = new(248, 128)
+    deck = new(248, 97)
     for i, (x, name, color) in enumerate([(76, "Pruning", PRUNE), (132, "RMQ", RMQ)]):
         bar(x, 3, 14, 6.3, color, i, name)
         label(x + 32, 6, name, w=33, size=8.05)
     minimum = min(0, min(r[k] for r in rows for k in ("prune_pct", "combined_pct", "pow2_pct")))
     unit = max(20, 20 * ceil((100 - minimum) / 160))
     low = unit * floor(minimum / unit)
-    top, bottom, span = 28, 94, 98
+    top, bottom, span = 25, 69, 98
 
     def y(v):
         return bottom - (bottom - top) * (v - low) / (100 - low)
 
     for j, (left, title) in enumerate([(26, "(a) BP (Prune-RMQ)"), (146, "(b) BP (Prune-Pow2)")]):
-        label(left + span / 2, 18.6, title, w=108, size=8.05)
+        label(left + span / 2, 16.5, title, w=108, size=8.05)
         if j == 0:
-            label(5.2, (top + bottom) / 2, "Determination time saved (%)", angle=270, w=114, size=8.05)
+            label(5.2, 48, "Determination time saved (%)", angle=270, w=92, size=7.3)
         for v in range(low, 101, unit):
             line(left - 1.5, y(v), left, y(v), weight=0.4)
             label(left - 9, y(v), str(v).replace("-", "\u2212"), w=12, right=True, size=7.5)
         for idx, r in enumerate(rows):
             cx = left + span * (idx + 0.5) / len(rows)
-            label(cx, bottom + 10, r["dataset"], angle=305, size=7.5, w=19)
+            label(cx, bottom + 9.5, r["dataset"], angle=305, size=7.5, w=19)
             if j == 1:
                 bars = [("pow2_pct", cx, 0, 7.8, PRUNE, 0)]
             else:
@@ -581,7 +581,7 @@ def search(folder):
         line(left, y(0), left + span, y(0))
         if low < 0:
             line(left, bottom, left + span, bottom, weight=0.4)
-        label(left + span / 2, 120, "Dataset", w=58, size=8.05)
+        label(left + span / 2, 90.5, "Dataset", w=58, size=8.05)
     return deck
 
 
@@ -591,27 +591,27 @@ def pruning(folder):
     groups = ("Integer multiples", "Lower bounds", "Monotonicity")
     keys = ("multiples_pct", "bounds_pct", "monotonicity_pct")
     colors = [COLORS[k] for k in (0, 2, 3)]
-    deck = new(248, 128)
+    deck = new(248, 97)
     for k, (x, group) in enumerate(zip((18, 99, 170), groups)):
         bar(x, 3, 12, 6.3, colors[k], k % 2, group)
         label(x + 45, 6, group, size=FONT, w=60)
         art.shapes[-1].text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
-    top, bottom, span = 28, 94, 98
+    top, bottom, span = 25, 69, 98
 
     def y(v):
         return bottom - (bottom - top) * v / 100
 
     for j, (left, method) in enumerate(zip((26, 146), methods)):
-        label(left + span / 2, 18.6, f"({chr(97+j)}) BP ({method})", size=FONT, w=108)
+        label(left + span / 2, 16.5, f"({chr(97+j)}) BP ({method})", size=FONT, w=108)
         if j == 0:
-            label(5.2, (top + bottom) / 2, "Pruning rate (%)", angle=270, w=108, size=FONT)
+            label(5.2, (top + bottom) / 2, "Pruning rate (%)", angle=270, w=66, size=FONT)
         for tick in range(0, 101, 20):
             line(left - 1.5, y(tick), left, y(tick), weight=.4)
             label(left - 9, y(tick), str(tick), w=12, right=True, size=TICK)
         for i, name in enumerate(TABLE):
             row = rows[name, method]
             center = left + span * (i + .5) / len(TABLE)
-            label(center, bottom + 10, name, angle=305, size=TICK, w=19)
+            label(center, bottom + 9.5, name, angle=305, size=TICK, w=19)
             total = 0
             for k, (group, key) in enumerate(zip(groups, keys)):
                 value = number(row, key)
@@ -631,7 +631,7 @@ def pruning(folder):
             line(center, bottom, center, bottom + 1.5, weight=.34)
         line(left, top, left, bottom)
         line(left, bottom, left + span, bottom)
-        label(left + span / 2, 120, "Dataset", w=58, size=FONT)
+        label(left + span / 2, 90.5, "Dataset", w=58, size=FONT)
     return deck
 
 
