@@ -29,7 +29,7 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 14 | search: `search.csv` | BP determination time saved for all sizes and for powers of two |
 | 15 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
 | 16 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
-| 17 | simd: [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
+| 17 | simd: [per_dataset.csv](figure16/per_dataset.csv), [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
 | 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
 
 Figure numbers follow the current paper. The data directories for the
@@ -345,11 +345,12 @@ equal weight. Compare the ratio and encoding time columns with the
 
 ### Figure 17
 
-Redraw the SIMD and SIMT comparison from the [12 overall means](figure16/timings.csv).
-The [per-dataset table](figure16/per_dataset.csv) gives the 50-round means
-for each of the ten sequences and each configuration. The plotting tests
-check the overall means against these 120 rows. The hardware benchmark and
-CUDA build are outside this release.
+For subfigure (a), the [renderer](simd.py) counts 64 bits per original value.
+It computes `8 * points / compressed_bytes` for each sequence in the
+[per-dataset table](figure16/per_dataset.csv) and averages the ten ratios
+with equal weight. It checks the ratios against both CSV files.
+Subfigures (b) and (c) use the [mean times](figure16/timings.csv) for the
+12 configurations. The hardware benchmark and CUDA build are outside this release.
 
 ```sh
 python3 -B paper/test_plots.py
@@ -357,10 +358,10 @@ python3 -B paper/plot.py 17 --simd paper/figure16 --out target/figure17
 ```
 
 Each of the 50 rounds processes every sequence once. Each CPU measurement
-uses one core. Values occupy 32 bits (FP32 for G-ALP). A page holds 1,024
-values. We zero-pad the last page of each sequence as needed. Compressed
-size and processing time include this padding. We use the original point
-count to compute input size and time per point. Each sequence has equal weight.
+uses one core. The implementations process 32-bit inputs (FP32 for G-ALP).
+We zero-pad the last page of each sequence to 1,024 values as needed.
+`compressed_bytes` and processing time include this padding. We exclude
+padding from `points` when computing the original size and time per point.
 
 Fixed uses 128 values per pack for SIMDComp and 1,024 for FastLanes and
 G-ALP. Prune-RMQ determines a pack size for each page. In subfigure (b),

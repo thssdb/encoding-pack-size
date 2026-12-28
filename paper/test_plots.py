@@ -50,7 +50,8 @@ class InputTests(unittest.TestCase):
 def fixtures(root, transforms=("BP",)):
     for sub in FOLDERS.values():
         (root / sub).mkdir()
-    shutil.copyfile(Path(__file__).parent / "figure16/timings.csv", root / "simd/timings.csv")
+    for name in ("timings.csv", "per_dataset.csv"):
+        shutil.copyfile(Path(__file__).parent / "figure16" / name, root / "simd" / name)
     shutil.copyfile(Path(__file__).parent / "fixed/means.csv", root / "fixed/means.csv")
     dist = root / "distributions"
     (dist / "UK").mkdir()
@@ -169,6 +170,10 @@ class TimingTests(unittest.TestCase):
         keys = ("codec", "policy", "backend")
         self.assertEqual(len(rows), 12 * len(TABLE))
         self.assertEqual(len(totals), 12)
+        for row in rows:
+            points = inputs.EXPECTED[row["dataset"]][0]
+            self.assertEqual(int(row["points"]), points)
+            self.assertAlmostEqual(float(row["ratio"]), 8 * points / int(row["compressed_bytes"]))
         for total in totals:
             group = [r for r in rows if all(r[k] == total[k] for k in keys)]
             self.assertCountEqual([r["dataset"] for r in group], TABLE)

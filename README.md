@@ -49,8 +49,10 @@ for each command when repeating a run.
   sequences. Fixed uses one width per coding unit. ALP uses double-precision
   values with `e = f = 0`. NeaTS uses offset-coded residuals.
 - [Figure 17](paper/README.md#figure-17) compares scalar, SIMD and SIMT
-  implementations on all ten complete sequences. The release includes
-  the per-dataset means for 50 rounds, the overall means and the renderer.
+  implementations on all ten complete sequences. Subfigure (a) counts
+  64 bits per original value. The renderer computes each sequence's ratio
+  from its [point count and compressed size](paper/figure16/per_dataset.csv)
+  and averages the ten ratios with equal weight.
 - [Figure 18](paper/README.md#figure-18) compares Fixed (`s = 8`) and
   Prune-RMQ for Sprintz in TsFile on all ten complete Table 2 sequences.
   We measure writes and reads separately for 50 rounds each. The release

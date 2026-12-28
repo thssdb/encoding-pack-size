@@ -1,12 +1,14 @@
 """Figure 17. Draw scalar, SIMD and SIMT measurements as editable shapes."""
 
 import math
+from statistics import mean
+
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 
 import drawing as art
-from common import check, read
+from common import TABLE, check, read
 
 INK = art.INK
 codecs = ("FastLanes", "SIMDComp", "G-ALP")
@@ -92,7 +94,7 @@ def subfigure(left, right, letter, kind, data):
     top, bottom = 39, 146
     w = right - left
     heading, scale, ticks, upper = {
-        "ratio": ("Mean compression ratio", float, [0, 1, 2, 3, 4], 4),
+        "ratio": ("Mean compression ratio", float, [0, 2, 4, 6, 8], 8),
         "enc": ("CPU compression time (log scale)", math.log10, [0.1, 1, 10, 100], 100),
         "dec": ("Decompression time (log scale)", math.log10, [0.1, 1, 10], 30),
     }[kind]
@@ -194,11 +196,34 @@ def subfigure(left, right, letter, kind, data):
                     )
 
 
+def mean_ratios(folder):
+    """Count 64 bits per original value and give each sequence equal weight."""
+    groups = {}
+    for row in read(folder / "per_dataset.csv"):
+        key = (row["codec"], row["policy"], row["backend"])
+        dataset = row["dataset"]
+        ratios = groups.setdefault(key, {})
+        check(dataset in TABLE and dataset not in ratios, f"Unexpected dataset {key} {dataset}")
+        points, size = int(row["points"]), int(row["compressed_bytes"])
+        check(points > 0 and size > 0, f"Invalid size for {key} {dataset}")
+        ratios[dataset] = 8 * points / size
+        check(math.isclose(ratios[dataset], float(row["ratio"]), rel_tol=1e-12),
+              f"Inconsistent compression ratio for {key} {dataset}")
+    check(len(groups) == 12 and all(len(g) == len(TABLE) for g in groups.values()),
+          "Expected ten datasets for each of the 12 SIMD configurations")
+    return {key: mean(g.values()) for key, g in groups.items()}
+
+
 def build(folder):
+    ratios = mean_ratios(folder)
     data = {}
     for r in read(folder / "timings.csv"):
         key = (r["codec"], policies.index(r["policy"]), backends.index(r["backend"]))
         check(key[0] in codecs and key not in data, f"Unexpected SIMD record {key}")
+        ratio = ratios[r["codec"], r["policy"], r["backend"]]
+        check(math.isclose(ratio, float(r["ratio"]), rel_tol=1e-12),
+              f"Inconsistent mean compression ratio for {key}")
+        r["ratio"] = ratio
         data[key] = r
     check(len(data) == 12, "Expected 12 SIMD measurements")
     kinds = ["ratio", "enc", "dec"]
@@ -221,8 +246,8 @@ def build(folder):
         "Compression and decompression with fixed pack sizes and Prune-RMQ"
     )
     deck.core_properties.comments = (
-        "Equal-weight means across ten complete sequences, 50 rounds each. "
+        "Ten equally weighted datasets. Original size is 64 bits per value. "
         "Red in (b) estimates total compression time minus determination time measured by replay. "
-        "G-ALP decoding on an A100 includes both transfers. GPU modes use one or 32 active lanes per warp."
+        "G-ALP decode includes both transfers on the A100 with one or 32 active lanes per warp."
     )
     return deck
