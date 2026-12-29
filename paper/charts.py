@@ -167,7 +167,8 @@ def frequency(folder):
     deck = new(239, 82.25)
     left, width, top, bottom = 36, 194, 5.25, 57.75
     # Keep the paper scale while allowing smaller nonzero bins on larger inputs.
-    low = min(5e-5, min(v for v in frequencies if v > 0) / 2)
+    smallest = min(v for v in frequencies if v > 0)
+    low = 5e-5 if smallest > 5e-5 else smallest / 2
     high = 140
 
     def x(s):
@@ -308,6 +309,8 @@ def histogram(folder):
             else:
                 label(left - 9.3, pos, str(10**p), size=7.1, w=13, right=True)
         il, it, iw, ih = left + 0.27 * width, top + 0.05 * h, 0.58 * width, 0.40 * h
+        if title == "AB":
+            il -= 5.75  # Clear the tall tail bin at the right of the inset.
         color = COLORS[0]
         values = frequencies[title]
         for start in range(1, 1025, 16):
@@ -317,7 +320,7 @@ def histogram(folder):
                 continue
             center = (start + end) / 2
             rect(
-                x(center - 16 * 0.9 * 0.31),
+                x(center - 16 * 0.9 * 0.37) + 0.31 / art.SCALE,
                 y(pct),
                 16 * 0.9 * 0.612 * width / 1072,
                 bottom - y(pct),
@@ -329,7 +332,7 @@ def histogram(folder):
             if s <= 32:
                 bh = pct / 100 * ih
                 rect(
-                    il + iw * (s - 0.8) / 32.2,
+                    il + iw * (s - 0.84) / 32.2 + 0.30 / art.SCALE,
                     it + ih - bh,
                     iw * 0.792 / 32.2,
                     bh,
@@ -350,10 +353,25 @@ def histogram(folder):
     return deck
 
 
-def fixed_sizes(folder):
-    """Seven fixed-size bars and two per-page references at capacity 1024."""
+def fixed_results(folder):
     methods = [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]
     rows = indexed(read(folder / "means.csv"), ("method",), methods)
+    return methods, [[number(rows[method,], metric) for method in methods] for metric in FIXED_METRICS]
+
+
+def fixed_scale(index, values):
+    check(min(values) > 0, f"Expected positive {FIXED_METRICS[index]}")
+    step = (2, 5, 0.5)[index]
+    high = (10, 20, 3 if max(values) > 2.45 else 2.5)[index]
+    if max(values) >= high:
+        step = spacing(max(values))
+        high = (floor(max(values) / step) + 1) * step
+    return high, step
+
+
+def fixed_sizes(folder):
+    """Editable seven-size comparison and per-page references at capacity 1024."""
+    methods, series = fixed_results(folder)
     deck = new(249, 107)
     colors = ("727272", "D62728")
 
@@ -373,13 +391,8 @@ def fixed_sizes(folder):
 
     titles = ("(a) Compression ratio", "(b) Compression time", "(c) Decompression time")
     for i, (left, key) in enumerate(zip((20, 101, 182), FIXED_METRICS)):
-        values = [number(rows[m,], key) for m in methods]
-        check(min(values) > 0, f"Expected positive {key}")
-        step = (2, 5, 0.5)[i]
-        high = (10, 20, 2.5)[i]
-        if max(values) >= high:
-            step = spacing(max(values))
-            high = (floor(max(values) / step) + 1)*step
+        values = series[i]
+        high, step = fixed_scale(i, values)
         label(left + 30, 20, titles[i], size=7.15, w=80)
         frame(left, 27, 60, 56)
         label(left - 15.7, 55, "Time (ns/point)" if i else "Compression ratio", size=7, angle=270, w=60)
@@ -555,7 +568,8 @@ def search(folder):
             label(left - 9, y(v), str(v).replace("-", "\u2212"), w=12, right=True, size=7.5)
         for idx, r in enumerate(rows):
             cx = left + span * (idx + 0.5) / len(rows)
-            label(cx, bottom + 9.5, r["dataset"], angle=305, size=7.5, w=19)
+            tick_x = cx - 0.5 if j == 1 and idx == len(rows) - 1 else cx
+            label(tick_x, bottom + 9.5, r["dataset"], angle=305, size=7.5, w=19)
             if j == 1:
                 bars = [("pow2_pct", cx, 0, 7.8, PRUNE, 0)]
             else:
@@ -611,7 +625,8 @@ def pruning(folder):
         for i, name in enumerate(TABLE):
             row = rows[name, method]
             center = left + span * (i + .5) / len(TABLE)
-            label(center, bottom + 9.5, name, angle=305, size=TICK, w=19)
+            tick_x = center - 0.5 if j == 1 and i == len(TABLE) - 1 else center
+            label(tick_x, bottom + 9.5, name, angle=305, size=TICK, w=19)
             total = 0
             for k, (group, key) in enumerate(zip(groups, keys)):
                 value = number(row, key)

@@ -1,0 +1,184 @@
+diff --git a/example/example.c b/example/example.c
+index 1d68f95..1c1038b 100644
+--- a/example/example.c
++++ b/example/example.c
+@@ -4,0 +5,3 @@
++#ifdef SIMDCOMP_EXAMPLE_CODEC
++#include "simdbitpacking.h"
++#else
+@@ -5,0 +9 @@
++#endif
+@@ -11,0 +16 @@ We provide several different code examples.
++#ifndef SIMDCOMP_EXAMPLE_CODEC
+@@ -133,0 +139,2 @@ void simple_demo() {
++#endif
++
+@@ -151,0 +159,62 @@ size_t varying_bit_width_compress(uint32_t * datain, size_t length, uint8_t * bu
++
++/* Extract the decoder from varying_bit_width_demo so callers can exercise
++ * the identical stream used by the complete upstream example. */
++const uint8_t *varying_bit_width_decompress(const uint8_t *buffern, size_t nn,
++                                            uint32_t *backbuffern) {
++    size_t k;
++    for (k = 0; k * SIMDBlockSize < nn; ++k) {
++        uint32_t b = *buffern;
++        buffern++;
++        simdunpack((const __m128i *)buffern, backbuffern + k * SIMDBlockSize, b);
++        buffern += b * sizeof(__m128i);
++    }
++    return buffern;
++}
++
++#ifdef SIMDCOMP_EXAMPLE_CODEC
++extern int prmq_select(const uint32_t *, int, int, int);
++enum { PageSize = 1024 };
++
++size_t varying_bit_width_prmq_compress(const uint32_t *src, size_t length,
++                                       uint8_t *buffer, int vector_search) {
++    const uint8_t *start = buffer;
++    for (size_t page = 0; page < length; page += PageSize) {
++        const uint32_t *values = src + page;
++        const unsigned size = (unsigned)prmq_select(values, vector_search, 1, 8);
++        if (size == 0 || size > PageSize) abort();
++        *buffer++ = (uint8_t)size;
++        *buffer++ = (uint8_t)(size >> 8);
++        for (size_t offset = 0; offset < PageSize; offset += size) {
++            unsigned count = size < PageSize - offset ? size : (unsigned)(PageSize - offset);
++            const uint32_t *input = values + offset;
++            const unsigned width = maxbits_length(input, count);
++            *buffer++ = (uint8_t)width;
++            while (count >= SIMDBlockSize) {
++                simdpackwithoutmask(input, (__m128i *)buffer, width);
++                input += SIMDBlockSize;
++                buffer += width * sizeof(__m128i);
++                count -= SIMDBlockSize;
++            }
++            if (count) buffer = (uint8_t *)simdpack_shortlength(input, count, (__m128i *)buffer, width);
++        }
++    }
++    return (size_t)(buffer - start);
++}
++
++const uint8_t *varying_bit_width_prmq_decompress(const uint8_t *buffer, size_t length,
++                                                uint32_t *dst) {
++    for (size_t page = 0; page < length; page += PageSize) {
++        const unsigned size = buffer[0] | ((unsigned)buffer[1] << 8);
++        if (size == 0 || size > PageSize) abort();
++        buffer += 2;
++        for (size_t offset = 0; offset < PageSize; offset += size) {
++            const unsigned count = size < PageSize - offset ? size : (unsigned)(PageSize - offset);
++            const unsigned width = *buffer++;
++            if (width > 32) abort();
++            buffer = (const uint8_t *)simdunpack_length((const __m128i *)buffer, count,
++                                                       dst + page + offset, width);
++        }
++    }
++    return buffer;
++}
++#else
+@@ -170,6 +239 @@ int varying_bit_width_demo() {
+-    for (k = 0; k * SIMDBlockSize < nn; ++k) {
+-        uint32_t b = *buffern;
+-        buffern++;
+-        simdunpack((const __m128i *)buffern, backbuffern + k * SIMDBlockSize, b);
+-        buffern += b * sizeof(__m128i);
+-    }
++    varying_bit_width_decompress(buffern, nn, backbuffern);
+@@ -195,0 +260,2 @@ int main() {
++
++#endif
+diff --git a/include/portability.h b/include/portability.h
+index 032bd56..a58c35f 100644
+--- a/include/portability.h
++++ b/include/portability.h
+@@ -77 +77,3 @@ typedef signed char int8_t;
+-#if defined(__aarch64__) || defined(__arm__) || defined(__ARM_NEON) ||        \
++#if defined(SIMDCOMP_SCALAR_BACKEND)
++#include "scalar128.h"
++#elif defined(__aarch64__) || defined(__arm__) || defined(__ARM_NEON) ||        \
+diff --git a/include/simdbitpacking.h b/include/simdbitpacking.h
+index 499be6d..b69574c 100644
+--- a/include/simdbitpacking.h
++++ b/include/simdbitpacking.h
+@@ -10 +10 @@
+-#if !(defined(__aarch64__) || defined(__arm__) || defined(__ARM_NEON) ||      \
++#if !(defined(SIMDCOMP_SCALAR_BACKEND) || defined(__aarch64__) || defined(__arm__) || defined(__ARM_NEON) ||      \
+diff --git a/include/simdcomputil.h b/include/simdcomputil.h
+index 810b739..f0fe6d0 100644
+--- a/include/simdcomputil.h
++++ b/include/simdcomputil.h
+@@ -11 +11 @@
+-#if !(defined(__aarch64__) || defined(__arm__) || defined(__ARM_NEON) ||      \
++#if !(defined(SIMDCOMP_SCALAR_BACKEND) || defined(__aarch64__) || defined(__arm__) || defined(__ARM_NEON) ||      \
+diff --git a/src/simdbitpacking.c b/src/simdbitpacking.c
+index 717abde..ba2bb51 100644
+--- a/src/simdbitpacking.c
++++ b/src/simdbitpacking.c
+@@ -14199,2 +14199,2 @@ __m128i *simdpack_shortlength(const uint32_t *in, int length, __m128i *out,
+-    memcpy(out, in, length * sizeof(uint32_t));
+-    return (__m128i *)((uint32_t *)out + length);
++    memcpy((uint8_t *)out, (const uint8_t *)in, length * sizeof(uint32_t));
++    return (__m128i *)((uint8_t *)out + length * sizeof(uint32_t));
+@@ -14257,2 +14257,2 @@ const __m128i *simdunpack_shortlength(const __m128i *in, int length,
+-    memcpy(out, in, length * sizeof(uint32_t));
+-    return (const __m128i *)((uint32_t *)in + length);
++    memcpy((uint8_t *)out, (const uint8_t *)in, length * sizeof(uint32_t));
++    return (const __m128i *)((const uint8_t *)in + length * sizeof(uint32_t));
+diff --git a/src/simdcomputil.c b/src/simdcomputil.c
+index 87e45ca..2471a64 100644
+--- a/src/simdcomputil.c
++++ b/src/simdcomputil.c
+@@ -6 +6 @@
+-#ifdef __SSE4_1__
++#if defined(__SSE4_1__) && !defined(SIMDCOMP_SCALAR_BACKEND)
+diff --git a/include/scalar128.h b/include/scalar128.h
+new file mode 100644
+index 0000000..efcc22c
+--- /dev/null
++++ b/include/scalar128.h
+@@ -0,0 +1,45 @@
++/* Scalar backend for the BP128 and bit-width operators in this experiment. */
++#ifndef SIMDCOMP_SCALAR128_H
++#define SIMDCOMP_SCALAR128_H
++#include <stdint.h>
++#include <string.h>
++typedef struct __attribute__((packed)) { uint32_t word[4]; } __m128i;
++static inline __m128i _mm_loadu_si128(const __m128i *p) {
++    __m128i x;
++    memcpy(&x, p, sizeof(x));
++    return x;
++}
++static inline void _mm_storeu_si128(__m128i *p, __m128i x) { memcpy(p, &x, sizeof(x)); }
++static inline __m128i _mm_setr_epi32(uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
++    return (__m128i){{a,b,c,d}};
++}
++static inline __m128i _mm_set1_epi32(uint32_t a) { return _mm_setr_epi32(a,a,a,a); }
++static inline __m128i _mm_setzero_si128(void) { return _mm_set1_epi32(0); }
++static inline int32_t _mm_cvtsi128_si32(__m128i x) { return (int32_t)x.word[0]; }
++#define LANES(op,expr) static inline __m128i op(__m128i a, __m128i b) { \
++    for (int i=0; i<4; ++i) a.word[i] = (expr); return a; }
++LANES(_mm_and_si128, a.word[i] & b.word[i])
++LANES(_mm_or_si128, a.word[i] | b.word[i])
++LANES(_mm_sub_epi32, a.word[i] - b.word[i])
++LANES(_mm_min_epu32, a.word[i] < b.word[i] ? a.word[i] : b.word[i])
++LANES(_mm_max_epu32, a.word[i] > b.word[i] ? a.word[i] : b.word[i])
++#undef LANES
++static inline __m128i _mm_srli_epi32(__m128i a, unsigned n) {
++    for (int i=0; i<4; ++i) a.word[i] = n < 32 ? (a.word[i] >> n) : 0;
++    return a;
++}
++static inline __m128i _mm_slli_epi32(__m128i a, unsigned n) {
++    for (int i=0; i<4; ++i) a.word[i] = n < 32 ? (a.word[i] << n) : 0;
++    return a;
++}
++static inline __m128i _mm_srli_si128(__m128i a, unsigned n) {
++    __m128i x = _mm_setzero_si128();
++    if (n < 16) memcpy(&x, ((uint8_t*)&a) + n, 16 - n);
++    return x;
++}
++static inline __m128i _mm_slli_si128(__m128i a, unsigned n) {
++    __m128i x = _mm_setzero_si128();
++    if (n < 16) memcpy(((uint8_t*)&x) + n, &a, 16 - n);
++    return x;
++}
++#endif

@@ -14,3 +14,14 @@ __pycache__/
 !/figure17/per_sequence.csv
 *.log
 *.tsfile
+!/distributions/histogram.csv
+!/distributions/pooled.csv
+!/distributions/ties.csv
+!/distributions/UK/uk_page5.csv
+!/figure15/per_dataset.csv
+!/fixed/variation.csv
+!/search/variation.csv
+!/sweep/variation.csv
+!/figure15/variation.csv
+!/figure16/variation.csv
+!/figure17/variation.csv

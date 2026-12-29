@@ -9,7 +9,7 @@ import subprocess
 
 import numpy as np
 
-from common import TABLE, check, inputs, means, write
+from common import TABLE, check, inputs, means, timing_stats, write
 from inputs import EXPECTED
 from suite import cores
 
@@ -123,7 +123,7 @@ def measure_ranges(build, files, sizes, params, cpus, codecs):
         yield from aggregate_dataset(name, n, codecs, batches)
 
 
-def summarize(samples, codecs=TYPES):
+def summarize(samples, codecs=TYPES, variation=None):
     result = []
     for dataset in TABLE:
         for codec in codecs:
@@ -132,7 +132,13 @@ def summarize(samples, codecs=TYPES):
                          (dataset, codec, layout)]
                 check(sorted(r["round"] for r in group) == list(range(ROUNDS)), "missing layout timing")
                 n = group[0]["values"]
-                result.append(dict(dataset=dataset, codec=codec, method="Fixed" if layout == "Original" else layout,
+                method = "Fixed" if layout == "Original" else layout
+                if variation is not None:
+                    for op in ("encode", "decode"):
+                        values = [r[op + "_ns"] / n for r in group]
+                        variation.append(dict(dataset=dataset, codec=codec, method=method,
+                                              operation=op, **timing_stats(values)))
+                result.append(dict(dataset=dataset, codec=codec, method=method,
                                    ratio=group[0]["ratio"],
                                    encode_ns_per_point=mean(r["encode_ns"] for r in group) / n,
                                    decode_ns_per_point=mean(r["decode_ns"] for r in group) / n))
@@ -167,7 +173,9 @@ def main():
     samples = [row for row in records if row["round"] >= 0]
     write(out / "check.csv", [row for row in records if row["round"] < 0])
     write(out / "time.csv", samples)
-    rows = summarize(samples)
+    variation = []
+    rows = summarize(samples, variation=variation)
+    write(out / "variation.csv", variation)
     write(out / "per_dataset.csv", rows)
     write(out / "means.csv", means(rows, ("codec", "method"),
                                     ("ratio", "encode_ns_per_point", "decode_ns_per_point")))

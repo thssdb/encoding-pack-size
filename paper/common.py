@@ -2,9 +2,9 @@
 from collections import defaultdict
 import csv
 from pathlib import Path
-from statistics import mean
+from statistics import mean, stdev
 
-TABLE = ("UK", "ON", "NY", "EP", "MT", "CV", "QQ", "CS", "RF", "FS")
+TABLE = ("AB", "CS", "CV", "FS", "MT", "NY", "ON", "QQ", "RF", "UK")
 
 
 def check(condition, message):
@@ -30,6 +30,11 @@ def write(path, rows):
         writer = csv.DictWriter(dst, fieldnames=rows[0])
         writer.writeheader()
         writer.writerows(rows)
+
+
+def timing_stats(values):
+    """Summarize the complete rounds for one operation on one dataset, in ns/point."""
+    return dict(rounds=len(values), mean_ns_per_point=mean(values), sd_ns_per_point=stdev(values))
 
 
 def means(rows, keys, metrics):

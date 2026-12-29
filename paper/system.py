@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from common import TABLE, check, inputs, means, read, write
+from common import TABLE, check, inputs, means, read, timing_stats, write
 from inputs import EXPECTED
 
 MODES = {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"}
@@ -17,7 +17,7 @@ METRICS = {"encode": "Write Encode", "write_io": "Write IO", "write": "Write Tim
 TEST = "SprintzPackSize8VsOptimal."
 
 
-def summarize(writes, reads, counts):
+def summarize(writes, reads, counts, variation=None):
     result = []
     check(len(writes) == len(reads) == 100 * len(counts), "unexpected sample count")
     for name, n in counts.items():
@@ -37,7 +37,11 @@ def summarize(writes, reads, counts):
             stats = {}
             for key, event in METRICS.items():
                 batch = a if event.startswith("Write") else b
-                stats[key + "_ns_per_point"] = mean(int(r[event+" (ns)"]) for r in batch) / n
+                durations = [int(r[event + " (ns)"]) for r in batch]
+                stats[key + "_ns_per_point"] = mean(durations) / n
+                if variation is not None:
+                    values = [duration / n for duration in durations]
+                    variation.append(dict(dataset=name, method=method, operation=key, **timing_stats(values)))
             result.append(dict(dataset=name, method=method, ratio=8*n/size, **stats))
     return result
 
@@ -122,7 +126,9 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     writes = phase(args.binary, args.input, args.out / "write", args.cpu, False, counts)
     reads = phase(args.binary, args.input, args.out / "read", read_cpu, True, counts)
-    rows = summarize(writes, reads, counts)
+    variation = []
+    rows = summarize(writes, reads, counts, variation)
+    write(args.out / "variation.csv", variation)
     write(args.out / "per_sequence.csv", rows)
     write(args.out / "means.csv", means(rows, ("method",), ["ratio", *(k+"_ns_per_point" for k in METRICS)]))
 

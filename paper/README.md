@@ -4,6 +4,22 @@ Run from the repository root with a fresh output directory for each command.
 The benchmarks produce measurement tables. The plotting scripts read those
 tables and produce editable PowerPoint figures, PDF, EPS and PNG files.
 
+## Reproduce the reported figures
+
+Install the Python requirements, then run these commands from the repository
+root. They use the bundled summaries and need no benchmark input files.
+
+```sh
+python3 -B paper/test_reported.py
+python3 -B paper/test_inputs.py
+python3 -B paper/test_plots.py
+python3 -B paper/plot.py --prepare paper/distributions --sweep paper/sweep --fixed paper/fixed --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
+```
+
+The first test checks coverage, compressed sizes, per-dataset comparisons,
+timing summaries and the means used for plotting. It can run with the Python
+standard library alone. For print-ready export, see [Plotting](#plotting).
+
 ## Quick check
 
 Use Python 3.11 and a C++20 compiler on a little-endian host. Set `CXX`
@@ -20,15 +36,15 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 
 | Figure | Command or file | Quantity |
 | --- | --- | --- |
-| 2 | prepare: `pooled.csv` | Relative frequency (%) of optimal BP pack sizes in bins of 16 consecutive sizes |
-| 3 | prepare: `UK/uk_page5.csv` | Value, width and total bits. For subfigure (b), use sizes 3 times a power of two |
-| 10 | prepare: `histogram.csv` | Optimal BP sizes by dataset. Missing sizes have zero count |
-| 11 | sweep: `per_dataset.csv` | BP ratio, compression time and decompression time at capacity 1024. Subfigure (d) plots the ten-dataset means for each method |
-| 12 | fixed: [means.csv](fixed/means.csv) | Seven fixed pack sizes and two per-page methods at capacity 1024 |
-| 13 | sweep: `means.csv` | BP at seven page capacities, including the Prune-RMQ pruning rate |
-| 14 | search: `search.csv` | BP determination time saved for all sizes and for powers of two |
-| 15 | sweep: `per_dataset.csv` | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
-| 16 | layouts: `per_dataset.csv`, `means.csv` | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
+| 2 | prepare: [pooled.csv](distributions/pooled.csv) | Relative frequency (%) of optimal BP pack sizes in bins of 16 consecutive sizes |
+| 3 | prepare: [UK/uk_page5.csv](distributions/UK/uk_page5.csv) | Value, width and total bits. For subfigure (b), use sizes 3 times a power of two |
+| 10 | prepare: [histogram.csv](distributions/histogram.csv) | Optimal BP sizes by dataset. Missing sizes have zero count |
+| 11 | sweep: [per_dataset.csv](sweep/per_dataset.csv) | BP ratio, compression time and decompression time at capacity 1024. Subfigure (d) plots the ten-dataset means for each method |
+| 12 | fixed: [per_dataset.csv](fixed/per_dataset.csv), [means.csv](fixed/means.csv) | Seven fixed pack sizes and two per-page methods at capacity 1024 |
+| 13 | sweep: [means.csv](sweep/means.csv) | BP at seven page capacities, including the Prune-RMQ pruning rate |
+| 14 | search: [search.csv](search/search.csv) | BP determination time saved for all sizes and for powers of two |
+| 15 | sweep: [per_dataset.csv](sweep/per_dataset.csv) | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
+| 16 | layouts: [per_dataset.csv](figure15/per_dataset.csv), [means.csv](figure15/means.csv) | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
 | 17 | simd: [per_dataset.csv](figure16/per_dataset.csv), [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
 | 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
 
@@ -39,36 +55,42 @@ pruning breakdown, layouts, SIMD and TsFile retain their original names
 ## Input contract
 
 Install the Python packages with `python3 -m pip install -r requirements.txt`.
-[The ten Table 2 sequences](../TestData/) are univariate, headerless and in
-experimental order. NY is split by month (2010-01 through 2015-12 inclusive).
-Concatenate in filename order without resetting page boundaries at month
-boundaries. The other nine inputs each use one CSV. No timestamps, indexes,
-padding or replicated observations are needed.
+[The manifest](inputs.py) lists the ten Table 2 sequences in alphabetical
+order. The [TestData directory](../TestData/) supplies eight single-column
+CSVs and NY. Concatenate its 72 monthly files in filename order, January 2010
+through December 2015, without resetting page boundaries between months.
+The historical EP file is outside the current manifest.
+
+For AB, the loader streams the [Alibaba Block Trace for virtual disk 206](https://s3.amazonaws.com/cache-datasets/cache_dataset_oracleGeneral/2020_alibabaBlock/alibabaBlock_206.oracleGeneral.zst)
+(2,023,660,790 compressed bytes). It reads the unsigned 32-bit request size in
+bytes at offset 12 of every 24-byte little-endian oracleGeneral record.
+It preserves the trace order and widens the values to signed 64-bit integers.
+The compressed archive and decoded sequence have independent SHA-256 checks.
 
 ```sh
-python3 -B paper/inputs.py --check-only
 python3 -B paper/inputs.py --out target/table2
 ```
 
-Each command streams the CSVs, checks point counts and hashes the recovered
-little-endian signed int64 values against [the input manifest](inputs.py).
-The first needs no permanent binary files. The second writes the same bytes
-into a new directory (about 7.49 GiB total). Use `--datasets UK ON` for a subset.
-Figure 16 uses all ten sequences in full, including each final partial page.
-Refer to each source for its attribution and usage terms.
+This command verifies the point counts and SHA-256 digests of all ten
+little-endian int64 streams and writes 11,765,214,624 bytes (10.96 GiB) in total.
+Use `--check-only` in place of `--out target/table2` to verify without saving
+the binaries. Each invocation that includes AB reads the archive once.
+For an offline run, append `--ab-trace /path/to/alibabaBlock_206.oracleGeneral.zst`.
+To test a subset without fetching AB, append `--datasets UK ON`.
+All ten sequences include their partial final pages.
 
 | Table 2 file | Source / field | Points |
 | --- | --- | ---: |
-| UK.bin | [UK Electricity Generation Mix](https://huggingface.co/datasets/THULab/uk_electricity_generation_mix_2019_2026), storage | 126476 |
-| ON.bin | [OONI historical measurements](https://huggingface.co/datasets/THULab/ooni_censorship_historical), ok_count | 1623543 |
-| NY.bin | [NYC yellow taxi](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), passenger_count, January 2010 through December 2015 | 1000550578 |
-| EP.bin | [EPM-Education](https://doi.org/10.24432/C5NP5K), epm_0 value | 100000 |
-| MT.bin | [Metro Interstate Traffic Volume](https://doi.org/10.24432/C5X60B), clouds_all | 48204 |
-| CV.bin | [Covertype](https://archive.ics.uci.edu/dataset/31/covertype), Vertical_Distance_To_Hydrology | 581012 |
-| QQ.bin | [QQQ minute data](https://huggingface.co/datasets/THULab/timeseries-1m-QQQ-10y), volume | 1802050 |
+| AB.bin | [Alibaba Block Traces](https://github.com/alibaba/block-traces), January 2020, disk 206, request size in bytes | 465536755 |
 | CS.bin | [CS-Sensors](https://github.com/thssdb/REGER/tree/main/iotdb_datasets_lists), value | 100000 |
-| RF.bin | [REG-Forecasting v2](https://huggingface.co/datasets/THULab/reg_forecasting_v2), generation value | 103079 |
+| CV.bin | [Covertype](https://archive.ics.uci.edu/dataset/31/covertype), Vertical_Distance_To_Hydrology | 581012 |
 | FS.bin | [FANYP-Sensors](https://github.com/thssdb/REGER/tree/main/iotdb_datasets_lists), value | 180131 |
+| MT.bin | [Metro Interstate Traffic Volume](https://doi.org/10.24432/C5X60B), clouds_all | 48204 |
+| NY.bin | [NYC yellow taxi](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), passenger_count, January 2010 through December 2015 | 1000550578 |
+| ON.bin | [OONI historical measurements](https://huggingface.co/datasets/THULab/ooni_censorship_historical), ok_count | 1623543 |
+| QQ.bin | [QQQ minute data](https://huggingface.co/datasets/THULab/timeseries-1m-QQQ-10y), volume | 1802050 |
+| RF.bin | [REG-Forecasting v2](https://huggingface.co/datasets/THULab/reg_forecasting_v2), generation value | 103079 |
+| UK.bin | [UK Electricity Generation Mix](https://huggingface.co/datasets/THULab/uk_electricity_generation_mix_2019_2026), storage | 126476 |
 
 ## In-memory experiments
 
@@ -97,7 +119,9 @@ workers. The launcher times Prune-Pow2 separately under the same settings.
   retains the first minimum it visits. Prune-Pow2 scans powers of two
   without building a sparse table. It chooses the smallest tied power.
 * The wire format includes the page minimum, length, selected size, transform
-  flag, width-field size, widths and payload. A zero-width pack has no payload.
+  flag, width-field size, widths and payload. At capacity 1024, every
+  method stores `s - 1` in 10 bits of the common 91-bit page header.
+  A zero-width pack has no payload.
   Only the end of the page is padded to a byte. The sweep checks all page costs
   against exhaustive search over the appropriate candidate set, verifies byte
   counts and decodes every page. For Figure 15, each skipped candidate counts
@@ -123,6 +147,56 @@ workers. The launcher times Prune-Pow2 separately under the same settings.
   `(All - Prune) / All` and `(Prune - Prune-RMQ) / All`. The restricted
   comparison uses the unpruned power-of-two search as its denominator.
 
+## Correctness and timing variation
+
+The [BP runner](cpp/bp/bench.cpp) checks every page before timing and stops
+at the first failure. The following counts cover the complete ten-sequence
+BP run. The 1024 row is a subset of the seven-capacity sweep.
+
+| Page capacity | Pages checked | Prune-RMQ cost mismatches vs. All | Prune-Pow2 mismatches vs. exhaustive powers of two | Failed round trips across the four methods |
+| --- | ---: | ---: | ---: | ---: |
+| 1024 | 1,436,188 | 0 | 0 | 0 |
+| 128–8192, seven powers of two | 22,799,443 | 0 | 0 | 0 |
+
+The full search compares minimum bit costs. Multiple pack sizes attain the
+minimum on [16,409 pages](distributions/ties.csv) at capacity 1024 (1.14%).
+The histogram records the first optimum encountered by Prune-RMQ, starting
+at the page length. Equal costs can yield different pack sizes.
+To repeat the checks at 1024, run `prepare`. The full `sweep` checks all
+capacities and reports page counts in [per_dataset.csv](sweep/per_dataset.csv).
+The smoke test includes 1,800 random pages (MT19937-64 seed 12252026), all
+4,096 two-value patterns of length 12, constant pages of lengths 1–1024,
+a tied optimum and short final packs. The [standalone test](#standalone-c-selector-test)
+also checks byte-padded packs.
+
+Each timed experiment produces a `variation.csv` file with the following coverage.
+
+| Figures | Measurements | Dataset and operation combinations |
+| --- | --- | ---: |
+| 11, 13 | [BP page-size sweep](sweep/variation.csv) | 560 |
+| 12 | [Seven fixed sizes and both searches](fixed/variation.csv) | 180 |
+| 14 | [Six determination methods](search/variation.csv) | 60 |
+| 16 | [Five codecs and three layouts](figure15/variation.csv) | 300 |
+| 17 | [CPU compression, search replay, remaining compression, CPU decoding and G-ALP CUDA decoding](figure16/variation.csv) | 520 |
+| 18 | [TsFile writes, reads and their components](figure17/variation.csv) | 120 |
+
+Each row contains the arithmetic mean and sample standard deviation (divisor
+49) of 50 complete round times in ns/point for one dataset, capacity,
+operation and method. Figure 17(c) uses the G-ALP CUDA time including transfers.
+The table also includes its CPU decoding time for reference. For Fixed,
+search replay takes zero time by definition. We calculate the sample
+deviation of each derived metric from its 50 round values.
+
+The plots give each dataset equal weight. The BP timing harness seeds its method shuffle
+with `20261225 + capacity + range_index`, using one-based range indices.
+The AB measurements were added separately. A combined rerun can change
+the range order and CPU assignment.
+
+For Figure 14, the ten-dataset means for RMQ and Prune-RMQ are 14.94 and
+13.92 ns/point, respectively (6.84% lower). On CS the corresponding means
+are 14.700 and 14.665 ns/point, with sample standard deviations of 0.151
+and 0.014 ns/point. The aggregate saving varies by dataset.
+
 ## Plotting
 
 Figure 2 uses the BP counts in `pooled.csv`. The renderer divides each bin
@@ -142,16 +216,18 @@ render all eleven figures. Supply the same system output directory used for the
 TsFile run.
 
 ```sh
-python3 -B paper/plot.py 16 17 18 --system /path/to/new-nvme-output --out target/cpp-figures
-python3 -B paper/plot.py --system /path/to/new-nvme-output --out target/all-figures
+python3 -B paper/plot.py 16 17 18 --simd target/hardware-summary --system /path/to/new-nvme-output --out target/cpp-figures
+python3 -B paper/plot.py --simd target/hardware-summary --system /path/to/new-nvme-output --out target/all-figures
 ```
 
 The default `--root target` contains `distributions`, `sweep`, `fixed`, `search`,
 `layout-run`, `simd` and `system-run`. Override individual directories with
 `--prepare`, `--sweep`, `--fixed`, `--search`, `--layouts`, `--simd` and `--system`.
-Figures 12 and 17 use the bundled means when their default directories are absent.
+If a default group directory is absent, the renderer reads the corresponding
+bundled summaries and prints the chosen path. An explicit group path must exist.
+Use the [explicit paths above](#reproduce-the-reported-figures) to draw only the published results.
 Use the full seven-capacity sweep for Figure 13. A subset run produces
-subset means, not paper-wide means.
+means over the supplied datasets only.
 
 - `--pptx-only` needs just the Python packages. Each slide is a group of
   editable vector shapes. A quick check of the input and plotting tests is
@@ -160,7 +236,8 @@ subset means, not paper-wide means.
   `ps2eps` and `epstopdf` on PATH. Install Times New Roman for matching text
   metrics. The renderer checks the PDF and the EPS round-trip for vector
   content and saves a PNG of the EPS proof. Conversion uses a temporary
-  LibreOffice profile.
+  LibreOffice profile. Figure 12 uses Matplotlib for the print version and
+  adds an SVG alongside the editable PowerPoint slide.
 - One example without real data, after the smoke test above:
   `python3 -B paper/plot.py 2 --prepare target/paper-smoke --out target/synthetic-figure --pptx-only`.
   This exercises the plot pipeline, not the paper distribution.
@@ -188,7 +265,13 @@ headers, widths and byte padding in the compressed size. Compression and
 decompression each run for 50 timed rounds. The reported results give
 each dataset equal weight. Figure 12 uses an independent run. Fixed at 8,
 Prune-Pow2 and Prune-RMQ produce the same byte counts as in Figure 11 on
-every dataset. Their timings can differ between runs.
+every dataset. Their timings can differ between runs. Other workloads were
+active on sibling hardware threads at the start of the AB fixed-size run.
+
+The best fixed size is 512 for CS, 16 for CV and 8 for the other eight
+datasets. Each adaptive method stores fewer bytes than the best fixed size
+on all ten datasets. The [regression test](test_reported.py) checks this
+claim on each sequence using the integer byte counts behind the means.
 
 ### Figure 15
 
@@ -201,13 +284,13 @@ python3 -B paper/plot.py 15 --sweep paper/figure14 --out target/figure15-referen
 
 | Candidate set | Integer multiples | Lower bounds | Monotonicity | Total pruned |
 | --- | ---: | ---: | ---: | ---: |
-| Prune-RMQ | 24.06% | 39.27% | 9.49% | 72.82% |
-| Prune-Pow2 | 45.35% | 5.10% | — | 50.45% |
+| Prune-RMQ | 24.15% | 37.93% | 10.21% | 72.29% |
+| Prune-Pow2 | 45.53% | 5.35% | — | 50.88% |
 
 Each entry averages the ten dataset percentages with equal weight.
 The three groups correspond to Proposition 1, Propositions 2–3 and
 Propositions 4–5. Prune-Pow2 uses only the first two groups. Every larger
-power of two is a multiple of the current candidate, so Proposition 1 can
+power of two is a multiple of the current candidate. Proposition 1 can
 eliminate all remaining sizes at once.
 
 ## C++ comparisons
@@ -245,9 +328,9 @@ Decompression time covers unpacking and the inverse transform.
 
 | Layout | Compression ratio | Compression (ns/point) | Decompression (ns/point) | Ratio gain over Fixed |
 | --- | ---: | ---: | ---: | ---: |
-| Fixed | 5.8922 | 7.34 | 6.91 | — |
-| Prune-Pow2 | 8.6863 | 19.74 | 9.18 | 47.42% |
-| Prune-RMQ | 8.7355 | 32.62 | 9.39 | 48.26% |
+| Fixed | 5.8049 | 7.53 | 7.05 | — |
+| Prune-Pow2 | 8.5408 | 20.25 | 9.50 | 47.13% |
+| Prune-RMQ | 8.5889 | 33.23 | 9.67 | 47.96% |
 
 Both searches improved the ratio on all ten sequences. The Prune-RMQ gains
 ranged from 6.86% on RF to 78.48% on ON. The percentages in the table compare
@@ -255,15 +338,15 @@ the mean ratios across datasets.
 
 #### NeaTS with offset-coded residuals
 
-The benchmark covered all 1,005,215,073 integers in the ten Table 2
-sequences. It processed 981,660 pages and 1,034,220 model segments per layout.
+The benchmark covered all 1,470,651,828 integers in the ten Table 2
+sequences. It processed 1,436,188 pages per layout.
 The table reports unweighted means across the ten datasets.
 
 | Layout | Compression ratio | Compression time (ns/point) | Ratio gain over Fixed |
 | --- | ---: | ---: | ---: |
-| Fixed | 6.7514 | 7304.21 | — |
-| Prune-Pow2 | 7.2158 | 7314.74 | 6.88% |
-| Prune-RMQ | 7.2497 | 7330.13 | 7.38% |
+| Fixed | 6.6311 | 7298.89 | — |
+| Prune-Pow2 | 7.0852 | 7308.51 | 6.85% |
+| Prune-RMQ | 7.1183 | 7324.26 | 7.35% |
 
 Prune-RMQ improved the ratio on nine datasets. On CS, the extra metadata
 exceeded the payload savings. The reported time axis uses the same scale
@@ -321,7 +404,7 @@ Both write `s - 1` in ten bits and record a width for each pack.
 
 The driver checks sequence lengths and hashes. It runs `compare` for ALP,
 LeCo and TS2Diff, followed by `neats` and `sprintz`.
-Each pass processes 69 contiguous ranges across the ten datasets, with
+Each pass processes 96 contiguous ranges across the ten datasets, with
 up to 16,777,216 values per range. The command above uses 32 physical
 cores on Linux. Omit `--workers 32` for a serial run. Each batch holds up to
 32 pages of 1,024 values. Final partial pages retain their actual lengths.
@@ -350,7 +433,9 @@ It computes `8 * points / compressed_bytes` for each sequence in the
 [per-dataset table](figure16/per_dataset.csv) and averages the ten ratios
 with equal weight. It checks the ratios against both CSV files.
 Subfigures (b) and (c) use the [mean times](figure16/timings.csv) for the
-12 configurations. The hardware benchmark and CUDA build are outside this release.
+12 configurations. [The hardware guide](hardware/README.md) provides pinned source
+revisions, CPU and CUDA build commands, the 50-round driver and the reducer.
+Its `target/hardware-summary` directory can be passed to `--simd` after a run.
 
 ```sh
 python3 -B paper/test_plots.py

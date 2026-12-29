@@ -11,6 +11,7 @@ from statistics import mean
 import struct
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from pptx import Presentation
@@ -135,7 +136,7 @@ def fixtures(root, transforms=("BP",)):
 
 class TimingTests(unittest.TestCase):
     def test_figure18_complete_inputs(self):
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch.object(system, "TABLE", ("UK",)):
             folder = Path(tmp)
             (folder / "UK.bin").write_bytes(bytes(8))
             with self.assertRaisesRegex(ValueError, "full Table 2 sequence"):
@@ -221,7 +222,7 @@ class PlotTests(unittest.TestCase):
     def test_figure12_geometry(self):
         folder = Path(__file__).parent / "fixed"
         shapes = charts.fixed_sizes(folder).slides[0].shapes
-        for metric, ceiling in zip(FIXED_METRICS, (10, 20, 2.5)):
+        for metric, ceiling in zip(FIXED_METRICS, (10, 20, 3)):
             for row in read(folder / "means.csv"):
                 tag = f"{row['method']} {metric}"
                 items = [shape for shape in shapes if shape.name == tag]
@@ -247,6 +248,26 @@ class PlotTests(unittest.TestCase):
             bars = {s.name: s.height for s in shapes if s.name.startswith("BP ")}
             self.assertEqual(set(bars), {"BP 1-16: 75.0%", "BP 17-32: 25.0%"})
             self.assertGreater(bars["BP 1-16: 75.0%"], bars["BP 17-32: 25.0%"])
+
+    def test_published_distributions(self):
+        folder = Path(__file__).parent / "distributions"
+        pooled = Counter()
+        by_dataset = {name: Counter() for name in TABLE}
+        for row in charts.bp_rows(folder, "histogram.csv"):
+            size, pages = int(row["s"]), int(row["pages"])
+            pooled[1 + 16 * ((size - 1) // 16)] += pages
+            by_dataset[row["dataset"]][size] += pages
+        for row in charts.bp_rows(folder, "pooled.csv"):
+            self.assertEqual(int(row["pages"]), pooled[int(row["first"])])
+        shapes = charts.histogram(folder).slides[0].shapes
+        names = [shape.name for shape in shapes]
+        titles = [name for name in names if name.startswith("(")]
+        self.assertEqual(titles, [f"({chr(97+i)}) {name}" for i, name in enumerate(sorted(TABLE))])
+        for dataset, counts in by_dataset.items():
+            total = sum(counts.values())
+            expected = {f"{dataset} BP s={size}: {100 * pages / total:g}%"
+                        for size, pages in counts.items() if pages and size <= 32}
+            self.assertEqual({name for name in names if name.startswith(f"{dataset} BP s=")}, expected)
 
     def test_all_figures(self):
         self.assertEqual(list(FIGURES), [2, 3, *range(10, 19)])

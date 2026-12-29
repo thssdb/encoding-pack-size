@@ -1,0 +1,196 @@
+"""Cross-check the reported CSVs without downloading inputs or running benchmarks."""
+
+import math
+from collections import Counter
+from itertools import product
+from pathlib import Path
+from statistics import mean
+import unittest
+
+from common import TABLE, read
+
+
+ROOT = Path(__file__).resolve().parent
+CAPACITIES = tuple(map(str, (128, 256, 512, 1024, 2048, 4096, 8192)))
+ADAPTIVE = ("Prune-Pow2", "Prune-RMQ")
+METHODS = ("Fixed", "All", *ADAPTIVE)
+FIXED = tuple(f"Fixed-{s}" for s in (8, 16, 32, 64, 128, 256, 512)) + ADAPTIVE
+SEARCH = ("ALL", "PRUNE", "RMQ", "PRUNE_RMQ", "POW2", "PRUNE_POW2")
+
+
+class ReportedTests(unittest.TestCase):
+    def close(self, actual, expected, context):
+        self.assertTrue(math.isclose(float(actual), expected, rel_tol=1e-10, abs_tol=1e-12),
+                        f"{context}: {actual} != {expected}")
+
+    def grid(self, path, fields, *axes):
+        rows = read(ROOT / path)
+        data = {tuple(row[field] for field in fields): row for row in rows}
+        self.assertEqual(len(data), len(rows), f"Duplicate keys: {path}")
+        self.assertEqual(set(data), set(product(*axes)), path)
+        if "dataset" in fields:
+            labels = [r["dataset"] for r in rows if r["dataset"] != "Mean"]
+            self.assertEqual(labels, sorted(labels), path)
+        return data
+
+    def mean_table(self, folder, fields, axes, detail="per_dataset", summary="means"):
+        data = self.grid(f"{folder}/{detail}.csv", ("dataset", *fields), TABLE, *axes)
+        totals = self.grid(f"{folder}/{summary}.csv", fields, *axes)
+        for key, row in totals.items():
+            for metric in row.keys() - set(fields):
+                values = [data[(dataset, *key)][metric] for dataset in TABLE]
+                if not row[metric]:
+                    self.assertEqual(set(values), {""}, (key, metric))
+                else:
+                    self.close(row[metric], mean(map(float, values)), (folder, key, metric))
+        return data
+
+    def test_pages_ties_and_distributions(self):
+        self.assertEqual(TABLE, tuple("AB CS CV FS MT NY ON QQ RF UK".split()))
+        hist = read(ROOT / "distributions/histogram.csv")
+        self.assertEqual([r["dataset"] for r in hist], sorted(r["dataset"] for r in hist))
+        self.assertEqual(len({(r["dataset"], r["s"]) for r in hist}), len(hist))
+        by_dataset, bins = Counter(), Counter()
+        for r in hist:
+            s, pages = int(r["s"]), int(r["pages"])
+            self.assertEqual(r["transform"], "BP")
+            self.assertIn(s, range(1, 1025))
+            self.assertGreater(pages, 0)
+            by_dataset[r["dataset"]] += pages
+            bins[1 + (s - 1) // 16 * 16] += pages
+        self.assertEqual(set(by_dataset), set(TABLE))
+        ties = self.grid("distributions/ties.csv", ("dataset",), TABLE)
+        sweep = self.grid("sweep/per_dataset.csv", ("dataset", "capacity", "method"), TABLE, CAPACITIES, METHODS)
+        for (ds,), row in ties.items():
+            self.assertEqual(int(row["pages"]), by_dataset[ds])
+            self.assertEqual(int(sweep[ds, "1024", "All"]["pages"]), by_dataset[ds])
+            self.assertTrue(0 <= int(row["tied"]) <= by_dataset[ds])
+        self.assertEqual((sum(by_dataset.values()), sum(int(r["tied"]) for r in ties.values())),
+                         (1_436_188, 16_409))
+        pooled = self.grid("distributions/pooled.csv", ("first",), map(str, range(1, 1025, 16)))
+        for (first,), row in pooled.items():
+            self.assertEqual((row["transform"], int(row["last"]), int(row["pages"])),
+                             ("BP", int(first) + 15, bins[int(first)]))
+
+    def test_page_sweep_and_fixed_sizes(self):
+        sweep = self.mean_table("sweep", ("transform", "capacity", "method"), (("BP",), CAPACITIES, METHODS))
+        fixed = self.mean_table("fixed", ("method",), (FIXED,))
+        points = {ds: int(fixed[ds, "Fixed-8"]["n"]) for ds in TABLE}
+        self.assertEqual(sum(points.values()), 1_470_651_828)
+        pruning = self.grid("figure14/per_dataset.csv", ("dataset", "method"), TABLE, ADAPTIVE)
+        for (ds, _, cap, method), row in sweep.items():
+            n, size = points[ds], int(cap)
+            full, tail = divmod(n, size)
+            self.assertEqual((int(row["n"]), int(row["pages"])), (n, full + bool(tail)))
+            self.close(row["ratio"], 8 * n / int(row["compressed_bytes"]), (ds, cap, method))
+            if method == "Prune-RMQ":
+                self.assertEqual(row["compressed_bytes"], sweep[ds, "BP", cap, "All"]["compressed_bytes"])
+            candidates = {"Prune-RMQ": n, "Prune-Pow2": full * size.bit_length() + tail.bit_length()}.get(method, 0)
+            counts = [int(row[f"prop{i}"]) for i in range(1, 6)]
+            self.assertEqual(int(row["candidates"]), candidates)
+            self.assertEqual(int(row["evaluated"]) + sum(counts), candidates)
+            self.assertGreaterEqual(min(*counts, int(row["evaluated"])), 0)
+            if method == "Prune-Pow2":
+                self.assertEqual(sum(counts[3:]), 0)
+            parts = {"multiples_pct": counts[0], "bounds_pct": sum(counts[1:3]),
+                     "monotonicity_pct": sum(counts[3:]), "pruned_pct": sum(counts)}
+            for metric, count in parts.items():
+                self.close(row[metric], 100 * count / candidates if candidates else 0, (ds, cap, method, metric))
+                if cap == "1024" and method in ADAPTIVE:
+                    reported = pruning[ds, method]
+                    self.assertEqual((reported["capacity"], reported["transform"]), (cap, "BP"))
+                    self.close(reported[metric], float(row[metric]), (ds, method, metric))
+        for (ds, method), row in fixed.items():
+            size = int(row["compressed_bytes"])
+            self.assertGreater(size, 0)
+            self.assertEqual(int(row["n"]), points[ds])
+            self.close(row["compression_ratio"], 8 * points[ds] / size, (ds, method))
+            if method == "Fixed-8" or method in ADAPTIVE:
+                other = "Fixed" if method == "Fixed-8" else method
+                self.assertEqual(size, int(sweep[ds, "BP", "1024", other]["compressed_bytes"]))
+
+    def test_figure12_against_best_fixed_size(self):
+        rows = self.grid("fixed/per_dataset.csv", ("dataset", "method"), TABLE, FIXED)
+        for ds in TABLE:
+            sizes = {m: int(rows[ds, m]["compressed_bytes"]) for m in FIXED}
+            best = min(FIXED[:-2], key=sizes.get)
+            self.assertEqual(best, {"CS": "Fixed-512", "CV": "Fixed-16"}.get(ds, "Fixed-8"))
+            for method in ADAPTIVE:
+                self.assertLess(sizes[method], sizes[best], (ds, method, best))
+
+    def test_search_savings(self):
+        data = self.grid("search/search.csv", ("dataset",), (*TABLE, "Mean"))
+        for name in SEARCH:
+            self.close(data["Mean",][name], mean(float(data[ds,][name]) for ds in TABLE), name)
+        for (ds,), row in data.items():
+            all_time, prune, rmq, both, pow2, reduced = [float(row[k]) for k in SEARCH]
+            fractions = {"prune_pct": (all_time - prune) / all_time, "additional_rmq_pct": (prune - both) / all_time,
+                         "combined_pct": (all_time - both) / all_time, "pow2_pct": (pow2 - reduced) / pow2,
+                         "prune_after_rmq_pct": (rmq - both) / rmq}
+            for metric, fraction in fractions.items():
+                self.close(row[metric], 100 * fraction, (ds, metric))
+
+    def test_layout_hardware_and_system(self):
+        self.mean_table("figure15", ("codec", "method"),
+                        (("ALP", "LeCo", "NeaTS", "Sprintz", "TS2Diff"), ("Fixed", *ADAPTIVE)))
+        hardware = self.mean_table("figure16", ("codec", "policy", "backend"),
+                                   (("FastLanes", "G-ALP", "SIMDComp"), ("Fixed", "Prune-RMQ"), ("Scalar", "SIMD")),
+                                   summary="timings")
+        fixed = self.grid("fixed/per_dataset.csv", ("dataset", "method"), TABLE, FIXED)
+        for (ds, codec, policy, _), row in hardware.items():
+            self.assertEqual(int(row["points"]), int(fixed[ds, "Fixed-8"]["n"]))
+            self.close(row["ratio"], 8 * int(row["points"]) / int(row["compressed_bytes"]), (ds, codec, policy))
+            self.assertEqual(bool(row["galp_cuda_decode_incl_transfers_ns"]), codec == "G-ALP")
+            if policy == "Fixed":
+                self.assertEqual(float(row["search_replay_ns"]), 0)
+            self.close(row["cpu_compression_total_ns"],
+                       float(row["search_replay_ns"]) + float(row["compression_excluding_search_ns"]), (ds, codec, policy))
+        tsfile = self.mean_table("figure17", ("method",), (("Fixed", "Prune-RMQ"),), detail="per_sequence")
+        for key, row in tsfile.items():
+            for total, operation in (("read", "decode"), ("write", "encode")):
+                self.close(row[f"{total}_ns_per_point"], float(row[f"{operation}_ns_per_point"])
+                           + float(row[f"{total}_io_ns_per_point"]), (key, total))
+
+    def test_integration_variation(self):
+        for group, keys, n in (("figure15", ("dataset", "codec", "method"), 300),
+                               ("figure16", ("dataset", "codec", "policy", "backend"), 520),
+                               ("figure17", ("dataset", "method"), 120)):
+            hardware = group == "figure16"
+            filename = "per_sequence.csv" if group == "figure17" else "per_dataset.csv"
+            suffix = "_ns" if hardware else "_ns_per_point"
+            expected = {}
+            for row in read(ROOT / group / filename):
+                for metric, value in row.items():
+                    if metric.endswith(suffix) and value != "":
+                        key = tuple(row[k] for k in keys) + (metric.removesuffix(suffix),)
+                        expected[key] = float(value)
+            self.assertEqual(len(expected), n)
+            for row in read(ROOT / group / "variation.csv"):
+                key = tuple(row[k] for k in keys) + (row["operation"],)
+                self.assertEqual(int(row["rounds"]), 50)
+                sd = float(row["sd_ns_per_point"])
+                self.assertTrue(math.isfinite(sd) and sd >= 0, key)
+                self.close(row["mean_ns_per_point"], expected.pop(key), key)
+            self.assertFalse(expected)
+
+    def test_round_variation(self):
+        for group, capacities, methods in (("sweep", CAPACITIES, METHODS), ("fixed", ("1024",), FIXED),
+                                           ("search", ("1024",), SEARCH)):
+            ops = ("search",) if group == "search" else ("encode", "decode")
+            variation = self.grid(f"{group}/variation.csv", ("dataset", "capacity", "operation", "method"),
+                                  TABLE, capacities, ops, methods)
+            if group == "search":
+                search = self.grid("search/search.csv", ("dataset",), (*TABLE, "Mean"))
+            else:
+                detail = {(r["dataset"], r.get("capacity", "1024"), r["method"]): r
+                          for r in read(ROOT / group / "per_dataset.csv")}
+            for (ds, cap, op, method), row in variation.items():
+                expected = search[ds,][method] if op == "search" else detail[ds, cap, method][f"{op}_ns_per_point"]
+                self.assertEqual(int(row["rounds"]), 50)
+                sd = float(row["sd_ns_per_point"])
+                self.assertTrue(math.isfinite(sd) and sd >= 0, (group, ds, cap, op, method))
+                self.close(row["mean_ns_per_point"], float(expected), (group, ds, cap, op, method))
+
+
+if __name__ == "__main__":
+    unittest.main()

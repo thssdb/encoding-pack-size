@@ -11,7 +11,7 @@ from statistics import mean
 import struct
 import subprocess
 
-from common import TABLE, check, inputs, means, write
+from common import TABLE, check, inputs, means, timing_stats, write
 
 HERE = Path(__file__).resolve().parent
 BP = HERE / "cpp/bp"
@@ -140,6 +140,14 @@ def partition(command, job, cpu, modes, smoke, out, fixed_size=None):
     return label, cap, hist, ties, counts, times
 
 
+def variation_row(label, cap, phase, method, rounds):
+    """One sample per complete round, after combining all shards of a dataset."""
+    check(len(rounds) == ROUNDS and min(rounds) > 0, "incomplete timing series")
+    operation = {"E": "encode", "D": "decode", "S": "search"}[phase]
+    return dict(dataset=label, capacity=cap, operation=operation, method=method,
+                **timing_stats(rounds))
+
+
 def fixed_comparison(out, datasets, jobs, cpus, baseline):
     """Figure 12. Vary only the compiled fixed size, keeping 1024-value pages."""
     commands = {s: baseline if s == 8 else compile_bp(out, s) for s in FIXED_SIZES}
@@ -168,7 +176,7 @@ def fixed_comparison(out, datasets, jobs, cpus, baseline):
                 for label, method, length, durations in future.result():
                     parts[label, method].append((length, durations))
 
-    rows = []
+    rows, variation = [], []
     for label, path in datasets:
         n = path.stat().st_size // 8
         methods = [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]
@@ -177,14 +185,17 @@ def fixed_comparison(out, datasets, jobs, cpus, baseline):
             check(len(group) == (n + SHARD - 1) // SHARD, "missing input range")
             size = sum(length for length, _ in group)
             rounds = [fsum(t) / n for t in zip(*(times for _, times in group), strict=True)]
+            variation.append(variation_row(label, 1024, "E", method, rounds[:ROUNDS]))
+            variation.append(variation_row(label, 1024, "D", method, rounds[ROUNDS:]))
             rows.append(dict(dataset=label, method=method, n=n, compressed_bytes=size,
                              compression_ratio=8*n/size, encode_ns_per_point=mean(rounds[:ROUNDS]),
                              decode_ns_per_point=mean(rounds[ROUNDS:])))
     write(out / "per_dataset.csv", rows)
     write(out / "means.csv", means(rows, ("method",), FIXED_METRICS))
+    write(out / "variation.csv", variation)
 
 
-def summarize(label, n, cap, parts, modes):
+def summarize(label, n, cap, parts, modes, variation=None):
     hist, times = Counter(), Counter()
     counts = defaultdict(Counter)
     ties = 0
@@ -199,6 +210,8 @@ def summarize(label, n, cap, parts, modes):
     def avg(phase, method):
         values = [times[phase, method, r] for r in range(ROUNDS)]
         check(min(values) > 0, "missing round")
+        if variation is not None:
+            variation.append(variation_row(label, cap, phase, method, [value / n for value in values]))
         return mean(values) / n
 
     search = None
@@ -279,6 +292,7 @@ def main():
         if "prepare" in modes and label == "UK":
             prepare_uk(out / label, path)
     performance, search, histogram, ties = [], [], [], []
+    variation = []
     for cap in caps:
         jobs = []
         for label, path in datasets:
@@ -298,7 +312,7 @@ def main():
                 for part in results:
                     runs[part[0]].append(part)
         for label, path in datasets:
-            hist, count, rows, times = summarize(label, path.stat().st_size // 8, cap, runs[label], modes)
+            hist, count, rows, times = summarize(label, path.stat().st_size // 8, cap, runs[label], modes, variation)
             if "prepare" in modes:
                 histogram.extend(dict(dataset=label, transform="BP", s=s, pages=hist[s]) for s in sorted(hist))
                 ties.append(dict(dataset=label, pages=sum(hist.values()), tied=count))
@@ -306,6 +320,8 @@ def main():
             if times:
                 search.append(times)
         print(f"Checked {len(jobs)} partitions at capacity {cap}", flush=True)
+    if variation:
+        write(out / "variation.csv", variation)
     if histogram:
         write(out / "ties.csv", ties)
 

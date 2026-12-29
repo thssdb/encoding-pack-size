@@ -1,0 +1,518 @@
+#include "search.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
+thread_local std::vector<SearchPage>* prmq_trace=nullptr;
+thread_local bool prmq_scalar_search=false;
+extern thread_local int v2_mode;
+#ifdef P0_COUNTS
+static thread_local uint64_t counters[8];
+extern "C" void prmq_read_counts(uint64_t out[8]) {
+    std::copy_n(counters,8,out);
+}
+#define P0_ADD(slot, n) (counters[slot] += (n))
+#else
+#define P0_ADD(slot, n) ((void)0)
+#endif
+namespace {
+constexpr int N=1024;
+inline int bw(uint32_t x) {return x?32-__builtin_clz(x):0;}
+struct Plan {
+    int count,block,tail,tailblock;
+    constexpr Plan(int n=1) :count((N+n-1)/n),block(1<<(31-__builtin_clz(unsigned(n)))),
+        tail(N-(count-1)*n),tailblock(1<<(31-__builtin_clz(unsigned(tail)))){}
+};
+struct Plans {
+    Plan p[N+1];
+    constexpr Plans():p{} {for(int i=1;i<=N;i++)p[i]=Plan(i);}
+};
+constexpr Plans table{};
+// Physical cost in bits, including the short final pack's actual rounding.
+template<int K> constexpr int body(int n,int w) {
+    if constexpr(K==1) return w==32?32*n:128*((((n+3)>>2)*w+31)>>5);
+    if constexpr(K==2) return (n*w+7)&~7;
+    if constexpr(K==3) return (n*w+31)&~31;
+    return n*w;
+}
+#ifdef __AVX2__
+// Dropping the bit immediately below the leading one prevents FP32 rounding
+// across a power of two. Values with bit 31 set map to INT_MIN, exponent 31.
+inline __m256i widths(__m256i x) {
+    const auto y=_mm256_min_epu32(_mm256_andnot_si256(_mm256_srli_epi32(x,1),x),_mm256_set1_epi32(INT32_MIN));
+    auto exp=_mm256_srli_epi32(_mm256_castps_si256(_mm256_cvtepi32_ps(y)),23);
+    exp=_mm256_and_si256(exp,_mm256_set1_epi32(255));
+    return _mm256_max_epi32(_mm256_sub_epi32(exp,_mm256_set1_epi32(126)),_mm256_setzero_si256());
+}
+inline __m256i wload(const uint32_t *p){return widths(_mm256_loadu_si256((const __m256i*)p));}
+inline void init32(const uint32_t *x,uint8_t *out) {
+    auto a=_mm256_packs_epi32(wload(x),wload(x+8));
+    auto b=_mm256_packs_epi32(wload(x+16),wload(x+24));
+    auto bytes=_mm256_packus_epi16(a,b);
+    _mm256_store_si256((__m256i*)out,_mm256_permutevar8x32_epi32(bytes,_mm256_setr_epi32(0,4,1,5,2,6,3,7)));
+}
+// Prefix sums and maxima in eight 16-bit lanes. Carries cross chunks once,
+// rather than creating a scalar dependency chain across all 1024 values.
+template<bool Early>
+inline void prefix_avx(const uint8_t *y,uint16_t *waste,int &sum,int &w,int &first,int &last,uint16_t* prefix16){
+    auto pos=_mm_setr_epi16(1,2,3,4,5,6,7,8);
+    auto used=_mm_setzero_si128(),high=used;
+    for(int i=0;i<N;i+=8){
+        auto b=_mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i*)(y+i)));
+        auto c=b;
+        b=_mm_add_epi16(b,_mm_slli_si128(b,2));
+        c=_mm_max_epu16(c,_mm_slli_si128(c,2));
+        b=_mm_add_epi16(b,_mm_slli_si128(b,4));
+        c=_mm_max_epu16(c,_mm_slli_si128(c,4));
+        b=_mm_add_epi16(b,_mm_slli_si128(b,8));
+        c=_mm_max_epu16(c,_mm_slli_si128(c,8));
+        b=_mm_add_epi16(b,used);
+        c=_mm_max_epu16(c,high);
+        used=_mm_shuffle_epi32(_mm_shufflehi_epi16(b,255),255);
+        high=_mm_shuffle_epi32(_mm_shufflehi_epi16(c,255),255);
+        if constexpr(Early) {
+            if(i%16==8)prefix16[(i+8)/16]=_mm_extract_epi16(used,0);
+        }
+        auto d=_mm_sub_epi16(_mm_mullo_epi16(c,pos),b);
+        _mm_storeu_si128((__m128i*)(waste+1+i),d);
+        pos=_mm_add_epi16(pos,_mm_set1_epi16(8));
+    }
+    sum=_mm_extract_epi16(used,0);w=_mm_extract_epi16(high,0);
+    auto equal=[&](int i){
+        return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(
+            _mm256_load_si256((const __m256i*)(y+i)),_mm256_set1_epi8(char(w)))));
+    };
+    for(int i=0;i<N;i+=32)if(auto mask=equal(i)){first=i+__builtin_ctz(mask);break;}
+    for(int i=N-32;i>=0;i-=32)if(auto mask=equal(i)){last=i+31-__builtin_clz(mask);break;}
+}
+#endif
+// Only full packs up to the longest interval without W need ordinary RMQ.
+// A 32-value mask lets us skip long runs of zeros and dense runs of maxima.
+template<bool V>
+int longest_gap(const uint8_t *width,int w,int first,int last) {
+    int longest=std::max(first,N-1-last);
+    int previous=first;
+#ifdef __AVX2__
+    if constexpr(V) {
+        for(int i=first & ~31;i<=last;i+=32) {
+            auto a=_mm256_load_si256(reinterpret_cast<const __m256i*>(width+i));
+            uint32_t peaks=_mm256_movemask_epi8(_mm256_cmpeq_epi8(a,_mm256_set1_epi8(char(w))));
+            if(!peaks)continue;
+            int first_bit=__builtin_ctz(peaks);
+            int last_bit=31-__builtin_clz(peaks);
+            longest=std::max(longest,i+first_bit-previous-1);
+            previous=i+last_bit;
+            // Inside this 32-value block a longer run of missing maxima
+            // can only appear between its first and last maximum.
+            if(last_bit-first_bit-1>longest && __builtin_popcount(~peaks)>longest) {
+                uint32_t missing=~peaks & (UINT32_MAX<<first_bit) & (UINT32_MAX>>(31-last_bit));
+                int run=0;
+                while(missing) {missing &= missing<<1; ++run;}
+                longest=std::max(longest,run);
+            }
+        }
+        return longest;
+    }
+#endif
+    for(int i=first+1;i<=last;++i) {
+        if(width[i]==w) {
+            longest=std::max(longest,i-previous-1);
+            previous=i;
+        }
+    }
+    return longest;
+}
+// Identical numbers of full pre-tail packs correspond to contiguous s.
+struct QuotientRange {
+    uint16_t first, last;
+    constexpr QuotientRange(int s=1): first((N-1)/((N-1)/s+1)+1),
+        last(s<N?(N-1)/((N-1)/s):N) {}
+};
+constexpr auto quotient_ranges() {
+    std::array<QuotientRange,N+1> a{};
+    for(int s=1;s<=N;++s)a[s]=QuotientRange(s);
+    return a;
+}
+constexpr auto ranges=quotient_ranges();
+
+// For an s-value full pack, store each upward change of the physical
+// cost curve. Width 32 copies raw words, so its cost can fall below the
+// previous step. The monotone lower envelope is min(B(s,h),32*s) then.
+struct Steps {
+    uint8_t count=0, threshold[16]{}, increment[16]{};
+};
+struct HistPlans {
+    Steps steps[2][65]{};
+    int reciprocal[65]{};
+    constexpr HistPlans() {
+        for(int s=1;s<=64;++s) {
+            reciprocal[s]=(65536+s-1)/s;
+            for(int raw32=0;raw32<=1;++raw32) {
+                auto &plan=steps[raw32][s];
+                int previous=0;
+                for(int h=1;h<=31+raw32;++h) {
+                    int cost=body<1>(s,h);
+                    if(raw32)cost=std::min(cost,32*s);
+                    if(cost>previous) {
+                        plan.threshold[plan.count]=h;
+                        plan.increment[plan.count++]=cost-previous;
+                    }
+                    previous=cost;
+                }
+            }
+        }
+    }
+};
+constexpr HistPlans histogram{};
+template<int Limit,bool Vector>
+void count_below(const uint8_t *width,uint16_t *below) {
+#ifdef __AVX2__
+    if constexpr(Vector && Limit==16) {
+        // Exactly six distinct step thresholds across lengths 1..16.
+        constexpr int h[]={1,9,11,17,22,25};
+        __m256i total[6]{};
+        for(int i=0;i<N;i+=32) {
+            auto x=_mm256_load_si256(reinterpret_cast<const __m256i*>(width+i));
+            #pragma clang loop unroll(full)
+            for(int j=0;j<6;++j)
+                total[j]=_mm256_sub_epi8(total[j],_mm256_cmpgt_epi8(_mm256_set1_epi8(h[j]),x));
+        }
+        for(int j=0;j<6;++j) {
+            auto sums=_mm256_sad_epu8(total[j],_mm256_setzero_si256());
+            auto pair=_mm_add_epi64(_mm256_castsi256_si128(sums),_mm256_extracti128_si256(sums,1));
+            below[h[j]]=_mm_cvtsi128_si32(_mm_add_epi64(pair,_mm_srli_si128(pair,8)));
+        }
+        return;
+    }
+#endif
+    // Independent counters break store dependencies on repeated widths.
+    uint16_t freq[4][33]{};
+    for(int i=0;i<N;i+=4)for(int lane=0;lane<4;++lane)++freq[lane][width[i+lane]];
+    int sum=0;
+    for(int h=1;h<=32;++h) {
+        for(int lane=0;lane<4;++lane)sum+=freq[lane][h-1];
+        below[h]=sum;
+    }
+}
+inline int full_pack_bound(const uint16_t *below,int s,int full,int max_width) {
+    const auto &steps=histogram.steps[max_width==32][s];
+    int lower=0;
+    for(int i=0;i<steps.count;++i) {
+        // For H<=1024 and s<=64 the reciprocal error is <1/64,
+        // hence (H*ceil(65536/s))>>16 equals floor(H/s) exactly.
+        const int low_packs=(below[steps.threshold[i]]*histogram.reciprocal[s])>>16;
+        lower+=(full-low_packs)*steps.increment[i];
+    }
+    return lower;
+}
+struct Result {int s,cost,visits;};
+template<int K,bool V,bool Gap=false,bool Early=false,bool Jump=false,int Hist=0> __attribute__((noinline))
+Result select_size(const uint32_t *x,int z) {
+    alignas(64) uint8_t rmq[11][N];
+    auto *y=rmq[0];
+#ifdef __AVX2__
+    if constexpr(V) {for(int i=0;i<N;i+=32)init32(x+i,y+i);}
+    else
+#endif
+    for(int i=0;i<N;i++)y[i]=bw(x[i]);
+    // Prefix bound: a first full pack, the true widths of the remaining
+    // values, and at least one descriptor. Prefix waste is nondecreasing.
+    uint16_t waste[N+1];
+    uint16_t prefix16[Early ? N/16+1 : 1];
+    int sum=0,w=0,first=0,last=0;
+#ifdef __AVX2__
+    if constexpr(V) prefix_avx<Early>(y,waste,sum,w,first,last,prefix16);
+    else
+#endif
+    for(int i=0;i<N;i++) {
+        int a=y[i];
+        if(a>w){first=i;w=a;}
+        if(a==w)last=i;
+        sum+=a;
+        waste[i+1]=(i+1)*w-sum;
+        if constexpr(Early) {
+            if(i%16==15)prefix16[(i+1)/16]=sum;
+        }
+    }
+    Result r{N,N*w+z,1};
+    if (r.cost<sum+2*z) return r;
+    int gap=N;
+    uint8_t tail_max[Gap ? N : 1];
+    if constexpr(Gap) {
+        gap=longest_gap<V>(y,w,first,last);
+        // Longer suffixes reach the last peak and have width W.
+        tail_max[0]=0;
+        for(int t=1;t<N-last;++t)tail_max[t]=std::max(tail_max[t-1],y[N-t]);
+    }
+    // The last full-length row is never queried: s=N is already evaluated.
+    for(int k=1;k<10;k++) {
+        if constexpr(Gap) {if((1<<k)>gap)break;}
+        const int half=1<<(k-1),length=N-2*half+1;
+        auto *d=rmq[k]; auto *p=rmq[k-1];
+        int j=0;
+#ifdef __AVX2__
+        if constexpr(V) {
+            for(;j+32<=length;j+=32) {
+                auto a=_mm256_loadu_si256((const __m256i*)(p+j));
+                auto b=_mm256_loadu_si256((const __m256i*)(p+j+half));
+                _mm256_storeu_si256((__m256i*)(d+j),_mm256_max_epu8(a,b));
+            }
+            if(j!=length) {
+                j=length-32;
+                auto a=_mm256_loadu_si256((const __m256i*)(p+j));
+                auto b=_mm256_loadu_si256((const __m256i*)(p+j+half));
+                _mm256_storeu_si256((__m256i*)(d+j),_mm256_max_epu8(a,b));
+                j=length;
+            }
+        }
+#endif
+        for(;j<length;j++)d[j]=std::max(p[j],p[j+half]);
+    }
+    // Descend below the bound intersection, then ascend above it. Seed the
+    // search with the page length. Use unpadded cost to prune multiples.
+    bool skip[N+1]={};
+    bool hist_ready=false;
+    uint16_t below[Hist ? 33 : 1];
+    auto lower=[&](int s){return sum+table.p[s].count*z;};
+    auto visit=[&](int s){
+        if(skip[s])return;
+        auto q=table.p[s];
+        int head=q.count*z;
+        if(sum+waste[s]+head>r.cost)return;
+        const int end=N-q.tail;
+        int cost=head,raw=0;
+        ++r.visits;
+        auto prune_multiples=[&](int raw_lower_bound) {
+            if(raw_lower_bound+z>r.cost)
+                for(int j=2*s;j<N;j+=s)skip[j]=true;
+        };
+        auto update=[&] {
+            if(cost<r.cost||(cost==r.cost&&s<r.s)){r.s=s;r.cost=cost;}
+            prune_multiples(raw);
+        };
+        if constexpr(Gap) {
+            if(s>gap) {
+                P0_ADD(1,1);
+                if(end<=last && z>0) {
+                    // All packs have width W. Their extra headers make
+                    // this candidate strictly worse than s=N.
+                    prune_multiples(N*w);
+                } else {
+                    const int tail_width=end<=last ? w : tail_max[q.tail];
+                    cost+=(q.count-1)*body<K>(s,w)+body<K>(q.tail,tail_width);
+                    raw=end*w+q.tail*tail_width;
+                    update();
+                }
+                return;
+            }
+        }
+        if constexpr(Hist) {
+            if(s<=Hist) {
+                if(!hist_ready) {
+                    count_below<Hist,V>(y,below);
+                    hist_ready=true;
+                }
+                const bool partial=(q.tail<s);
+                const int full=q.count-int(partial);
+                const int tail_bits=partial ? body<1>(q.tail,end<=last?w:tail_max[q.tail]) : 0;
+                // At most floor(H_h/s) full packs consist entirely of widths
+                // below h. Every other full pack pays the increment at h.
+                const int bound=head+tail_bits+full_pack_bound(below,s,full,w);
+                P0_ADD(6,1);
+                if(bound>r.cost || (bound==r.cost && s>=r.s)) {
+                    P0_ADD(7,1);
+                    return;
+                }
+            }
+        }
+        const auto *row=rmq[31-__builtin_clz(unsigned(s))];
+        constexpr int interval=16;
+        int next_check=interval*s;
+        auto stop_early=[&](int done,int billed_bits,int raw_bits) {
+            // Each untouched value must consume at least its own width,
+            // even when the physical layout has padding or width 32.
+            P0_ADD(3,1);
+            const int remaining=sum-prefix16[done/interval];
+            const int bound=head+billed_bits+remaining;
+            if(bound>r.cost || (bound==r.cost && s>=r.s)) {
+                P0_ADD(2,1);
+                prune_multiples(raw_bits+remaining);
+                return true;
+            }
+            next_check+=interval*s;
+            return false;
+        };
+        int i=0;
+#ifdef __AVX2__
+        // One batch handles eight equal-sized full packs. The last pack
+        // is separate. With >=16 full packs, all gather reads (4 bytes
+        // each) necessarily stay inside their RMQ row, except for s=1,2
+        // where the last batch is left for scalar evaluation.
+        if constexpr(V) if(q.count>=17) {
+            auto groups=_mm256_mullo_epi32(_mm256_set1_epi32(s),_mm256_setr_epi32(0,1,2,3,4,5,6,7));
+            auto total=_mm256_setzero_si256(),billed=total;
+            auto span=_mm256_set1_epi32(K==1?(s+3)/4:s);
+            auto reduce=[](__m256i a){
+                auto b=_mm_add_epi32(_mm256_castsi256_si128(a),_mm256_extracti128_si256(a,1));
+                b=_mm_add_epi32(b,_mm_srli_si128(b,8));
+                return _mm_cvtsi128_si32(_mm_add_epi32(b,_mm_srli_si128(b,4)));
+            };
+            int step=8*s;
+            for(;i+step<=end && i+step-q.block+4<=N;i+=step) {
+                auto a=_mm256_i32gather_epi32((const int*)(row+i),groups,1);
+                auto b=_mm256_i32gather_epi32((const int*)(row+i+s-q.block),groups,1);
+                auto widths=_mm256_and_si256(_mm256_max_epu8(a,b),_mm256_set1_epi32(255));
+                total=_mm256_add_epi32(total,widths);
+                auto v=_mm256_mullo_epi32(widths,span);
+                constexpr int u=K==2?8:K==0?1:32;
+                auto rounded=_mm256_and_si256(_mm256_add_epi32(v,_mm256_set1_epi32(u-1)),_mm256_set1_epi32(-u));
+                if constexpr(K==1)
+                    rounded=_mm256_blendv_epi8(_mm256_slli_epi32(rounded,2),_mm256_set1_epi32(32*s),
+                                              _mm256_cmpeq_epi32(widths,_mm256_set1_epi32(32)));
+                billed=_mm256_add_epi32(billed,rounded);
+                P0_ADD(0,8);
+                if constexpr(Early) {
+                    if(i+step==next_check && stop_early(i+step,reduce(billed),s*reduce(total)))
+                        return;
+                }
+            }
+            raw+=s*reduce(total);
+            cost+=reduce(billed);
+        }
+#endif
+        for(;i<end;i+=s) {
+            int a=std::max(row[i],row[i+s-q.block]);
+            cost+=body<K>(s,a);
+            raw+=s*a;
+            P0_ADD(0,1);
+            if constexpr(Early) {
+                if(i+s==next_check && stop_early(i+s,cost-head,raw))return;
+            }
+        }
+        const auto *t=rmq[31-__builtin_clz(unsigned(q.tail))];
+        int a=std::max(t[end],t[N-q.tailblock]);
+        cost+=body<K>(q.tail,a);
+        raw+=q.tail*a;
+        P0_ADD(0,1);
+        update();
+    };
+    int lo=1,hi=N;
+    while(lo<hi) {
+        int m=(lo+hi)/2;
+        if(waste[m]+z<z*table.p[m].count)lo=m+1;
+        else hi=m;
+    }
+    // For two packs whose maxima both equal the global maximum, their
+    // unpadded cost alone plus two headers exceeds the initial incumbent.
+    auto check=[&](int s){ if(s<=N/2 || s<=first || s>last)visit(s); };
+    for(int s=lo-1;s>=1 && lower(s)<=r.cost;--s) {
+        if constexpr(Jump) {
+            if(s>gap && z>0 && N-table.p[s].tail<=last) {
+                // At fixed q, earlier sizes end their full packs even sooner.
+                int low=std::max(gap+1,last==N-1?1:int(ranges[s].first));
+                P0_ADD(4,1);P0_ADD(5,s-low+1);
+                s=low;
+                continue;
+            }
+        }
+        check(s);
+    }
+    for(int s=lo;s<N && sum+waste[s]+z<=r.cost;++s){
+        if(s>N/2 && s>first && s<=last){s=last;continue;}
+        if constexpr(Jump) {
+            if(s>gap && z>0 && N-table.p[s].tail<=last) {
+                // At fixed q the final pack contains W through floor(last/(q-1)).
+                int high=N-1;
+                if(last!=N-1) {
+                    const int groups=table.p[s].count-1;
+                    high=ranges[s].last;
+                    if(high*groups>last)high=last/groups;
+                }
+                P0_ADD(4,1);P0_ADD(5,high-s+1);
+                s=high;
+                continue;
+            }
+        }
+        visit(s);
+    }
+    return r;
+}
+template<int K,bool Gap=false,bool Early=false,bool Jump=false,int Hist=0> Result run(const uint32_t* x,int simd,int z) {
+    return simd?select_size<K,true,Gap,Early,Jump,Hist>(x,z):select_size<K,false,Gap,Early,Jump,Hist>(x,z);
+}
+// Independent direct scans. The four-lane case rounds each lane separately.
+Result oracle(const uint32_t* x,int k,int z){
+    Result r{0,INT32_MAX,N};
+    for(int s=1;s<=N;s++){
+        int cost=0;
+        for(int i=0;i<N;i+=s){
+            int n=std::min(N-i,s);
+            uint32_t m=0;
+            for(int j=i;j<i+n;++j)m=std::max(m,x[j]);
+            int b=0;
+            for(;m;m>>=1)++b;
+            int align=k==2?8:k==3?32:1;
+            int bits=n*b;
+            if(k==1 && b!=32)bits=128*((((n+3)/4)*b+31)/32);
+            cost+=z+(bits+align-1)/align*align;
+        }
+        if(cost<r.cost)r={s,cost,N};
+    }
+    return r;
+}
+}
+#ifdef P0_COUNTS
+// Differential-test hook. Tests compare the full-pack lower bound with
+// direct physical packing for every supported length, including unvisited s.
+extern "C" void prmq_test_bounds(const uint8_t *width,int simd,int limit,int out[65]) {
+    uint16_t below[33];
+    if(limit==16) {
+        if(simd)count_below<16,true>(width,below);
+        else count_below<16,false>(width,below);
+    } else {
+        if(simd)count_below<64,true>(width,below);
+        else count_below<64,false>(width,below);
+    }
+    const int w=*std::max_element(width,width+N);
+    for(int s=1;s<=limit;++s)out[s]=full_pack_bound(below,s,N/s,w);
+}
+#endif
+extern "C" int prmq_select(const uint32_t *x,int simd,int k,int z){
+    Result r;
+#ifdef P0_COUNTS
+    std::fill_n(counters,8,0);
+#endif
+    if(prmq_scalar_search)simd=0;
+    switch(k){
+        case 0:r=run<0>(x,simd,z);break;
+        case 1:
+            switch(v2_mode) {
+                case 0:r=run<1,true,true>(x,simd,z);break;
+                case 1:r=run<1,true,true,true>(x,simd,z);break;
+                case 2:r=run<1,true,true,false,16>(x,simd,z);break;
+                case 3:r=run<1,true,true,true,16>(x,simd,z);break;
+                case 4:r=run<1,true,true,false,64>(x,simd,z);break;
+                case 5:r=run<1,true,true,true,64>(x,simd,z);break;
+                default:std::abort();
+            }
+            break;
+        case 2:r=run<2>(x,simd,z);break;
+        case 3:r=run<3>(x,simd,z);break;
+        default:std::abort();
+    }
+    if(prmq_trace){
+        auto a=oracle(x,k,z);
+        if(a.s!=r.s||a.cost!=r.cost){
+            std::fprintf(stderr,"oracle disagreement k=%d z=%d simd=%d got %d/%d expected %d/%d\n",k,z,simd,r.s,r.cost,a.s,a.cost);
+            std::abort();
+        }
+        prmq_trace->emplace_back();
+        auto &v=prmq_trace->back();
+        std::copy_n(x,N,v.values.begin());
+        v.kind=k;v.z=z;v.s=r.s;v.bits=r.cost;v.visited=r.visits;
+    }
+    return r.s;
+}
