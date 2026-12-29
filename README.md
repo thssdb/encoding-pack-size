@@ -1,6 +1,6 @@
 # On Optimizing Pack Size for Bit-Packing
 
-This repository contains the [Table 2 integer sequences](TestData/), the
+This repository provides [ten Table 2 integer sequences](paper/README.md#input-contract), the
 [experiments and reproduction guide](paper/README.md), and the
 [plotting entry point](paper/plot.py) for Figures 2, 3 and 10–18.
 The main BP experiments compare Fixed (`s = 8`), Prune-Pow2, All and Prune-RMQ.
@@ -12,14 +12,15 @@ operation separately and give each dataset equal weight.
 
 ## Quick start
 
-From the repository root, use Python 3.11 and a C++20 compiler. The following
-commands run the synthetic checks and reproduce Figure 3 from the UK series.
+Use Python 3.11 and a C++20 compiler. From the repository root, the following
+commands check the published tables and reproduce Figure 3 from the UK series.
 No external presentation software is needed for the editable PowerPoint file.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
+python3 -B paper/test_reported.py
 python3 -B paper/suite.py smoke target/paper-smoke
 python3 -B paper/inputs.py --datasets UK --out target/uk
 python3 -B paper/suite.py prepare target/uk-run --input target/uk --datasets UK
@@ -31,12 +32,23 @@ for each command when repeating a run.
 
 ## Data and figures
 
-- [TestData/](TestData/) contains exactly ten sequences (1,005,215,073 points).
-  Nine are headerless CSV files. [NY](TestData/NY/) is one sequence in
-  72 chronological monthly CSV.gz files. Each row contains one integer.
-- `python3 -B paper/inputs.py --check-only` verifies counts and SHA-256
-  without storing decoded data. Use `--out target/table2` instead to produce
-  all ten benchmark inputs (8,041,720,584 bytes). See the [source table](paper/README.md#input-contract).
+The active datasets are **AB, CS, CV, FS, MT, NY, ON, QQ, RF and UK**.
+They contain 1,470,651,828 integers (11,765,214,624 bytes as int64).
+The [input guide](paper/README.md#input-contract) lists the source field and
+point count for each dataset.
+
+- [TestData/](TestData/) supplies nine of the ten inputs. AB comes from
+  the public Alibaba Block Traces. [The loader](paper/inputs.py) streams
+  the request sizes from disk 206 and verifies both the download and the
+  decoded column. Use `--ab-trace /path/to/alibabaBlock_206.oracleGeneral.zst`
+  with a local archive for offline use.
+- `python3 -B paper/inputs.py --out target/table2` builds all ten inputs
+  and verifies their point counts and SHA-256 digests. Replace
+  `--out target/table2` with `--check-only` to skip the binary output.
+- [Correctness and timing variation](paper/README.md#correctness-and-timing-variation)
+  covers the exhaustive comparisons, lossless checks, tied optima and sample
+  standard deviations over 50 rounds. The [table tests](paper/test_reported.py)
+  verify per-dataset ratios, byte counts, timing means and coverage.
 - [Run the benchmarks](paper/README.md#in-memory-experiments), then
   [render the figures](paper/README.md#plotting) from the generated summaries.
 - [Figure 12](paper/README.md#figure-12) compares seven fixed sizes with
@@ -49,7 +61,8 @@ for each command when repeating a run.
   sequences. Fixed uses one width per coding unit. ALP uses double-precision
   values with `e = f = 0`. NeaTS uses offset-coded residuals.
 - [Figure 17](paper/README.md#figure-17) compares scalar, SIMD and SIMT
-  implementations on all ten complete sequences. Subfigure (a) counts
+  implementations on all ten complete sequences. The [hardware guide](paper/hardware/README.md)
+  includes build and run commands for FastLanes, SIMDComp and G-ALP. Subfigure (a) counts
   64 bits per original value. The renderer computes each sequence's ratio
   from its [point count and compressed size](paper/figure16/per_dataset.csv)
   and averages the ten ratios with equal weight.
@@ -59,12 +72,15 @@ for each command when repeating a run.
   includes [per-sequence results](paper/figure17/per_sequence.csv) and
   [overall means](paper/figure17/means.csv).
 
-Redraw Figures 11–18 from the reported data without running the benchmarks.
+## Redraw all eleven figures
+
+Use the bundled summaries for Figures 2, 3 and 10–18. This works offline
+without downloading the AB trace, building the codecs or running benchmarks.
 The figure numbers follow the paper. Existing data directories retain their
 original names to preserve published links.
 
 ```sh
-python3 -B paper/plot.py 11 12 13 14 15 16 17 18 --fixed paper/fixed --sweep paper/sweep --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
+python3 -B paper/plot.py --prepare paper/distributions --sweep paper/sweep --fixed paper/fixed --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
 ```
 
 For a new measurement, follow the [reproduction guide](paper/README.md).
