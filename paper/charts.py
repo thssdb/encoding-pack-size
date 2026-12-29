@@ -762,8 +762,8 @@ def layouts_figure(folder):
     for j, (x, length) in enumerate([(41, 21), (92, 42), (163, 46)]):
         bar(x, 3, 12, 6.2, colors[j], j, layouts[j])
         label(x + 14 + length / 2, 6, layouts[j], size=8.3, w=length)
-    layout_panel(22, "(a) Mean compression ratio", "compression ratio", codecs, layouts, colors, ratios)
-    layout_panel(159.7, "(b) Mean compression time", "Time (ns/point)", codecs, layouts, colors, times,
+    layout_panel(22, "(a) Compression ratio", "compression ratio", codecs, layouts, colors, ratios)
+    layout_panel(159.7, "(b) Compression time", "Time (ns/point)", codecs, layouts, colors, times,
                  layout_time_break(times))
     return deck
 
