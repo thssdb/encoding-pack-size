@@ -10,6 +10,19 @@ Figure 16 compares three layouts within each of five compression algorithms.
 We measure compression and decompression 50 times each. We average each
 operation separately and give each dataset equal weight.
 
+## Reproduce this revision
+
+The [experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/9c77bd87489ae3e09b0ef609fbbe38c81efb6023) pins
+the programs, tests and summaries for the ten datasets including AB.
+The default branch is `main`. To use this exact snapshot in a new checkout, run
+
+```sh
+git clone --branch main https://github.com/thssdb/encoding-pack-size.git
+cd encoding-pack-size
+git checkout --detach 9c77bd87489ae3e09b0ef609fbbe38c81efb6023
+git rev-parse HEAD
+```
+
 ## Quick start
 
 Use Python 3.11 and a C++20 compiler. From the repository root, the following
