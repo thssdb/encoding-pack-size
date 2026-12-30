@@ -166,7 +166,11 @@ void tests() {
 
 int main(int argc, char **argv) {
     try {
-        require(argc == 2 || argc == 6, "bp FORWARD [FILE OFFSET COUNT CAPACITY]");
+        if (argc == 2 && std::string(argv[1]) == "--print-forward") {
+            for (auto parent : make_forward()) std::cout << parent << '\n';
+            return 0;
+        }
+        require(argc == 2 || argc == 6, "bp --print-forward | FORWARD [FILE OFFSET COUNT CAPACITY]");
         load_forward(argv[1]);
         if (argc == 2) {
             tests();

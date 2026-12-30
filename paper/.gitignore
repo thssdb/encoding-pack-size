@@ -25,3 +25,5 @@ __pycache__/
 !/figure15/variation.csv
 !/figure16/variation.csv
 !/figure17/variation.csv
+!/distributions/example.csv
+!/table2.csv

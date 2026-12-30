@@ -4,7 +4,7 @@
 #define BP_FIXED_SIZE 8
 #endif
 namespace pack {
-static_assert(BP_FIXED_SIZE >= 8 && BP_FIXED_SIZE <= 512 && std::has_single_bit(unsigned(BP_FIXED_SIZE)));
+static_assert(BP_FIXED_SIZE >= 2 && BP_FIXED_SIZE <= 512 && std::has_single_bit(unsigned(BP_FIXED_SIZE)));
 static_assert(std::endian::native == std::endian::little);
 template <class T> inline void store(B *p, T x) { std::memcpy(p, &x, sizeof x); }
 template <class T> inline T read(const B *p) {

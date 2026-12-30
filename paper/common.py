@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from statistics import mean, stdev
 
-TABLE = ("AB", "CS", "CV", "FS", "MT", "NY", "ON", "QQ", "RF", "UK")
+TABLE = ("AB", "CS", "CV", "FS", "MA", "MS", "MT", "ON", "RF", "TW")
 
 
 def check(condition, message):

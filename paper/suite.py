@@ -16,7 +16,8 @@ from common import TABLE, check, inputs, means, timing_stats, write
 HERE = Path(__file__).resolve().parent
 BP = HERE / "cpp/bp"
 CAPS = (1024, 128, 256, 512, 2048, 4096, 8192)
-FIXED_SIZES = (8, 16, 32, 64, 128, 256, 512)
+TW_PAGE = 295630  # One-based page number in the concatenated sequence (Figure 3).
+FIXED_SIZES = (2, 4, 8, 16, 32, 64, 128, 256, 512)
 FIXED_METRICS = ("compression_ratio", "encode_ns_per_point", "decode_ns_per_point")
 SHARD = 4 * 1024 * 1024
 ROUNDS = 50
@@ -51,9 +52,9 @@ def cores(workers):
     return list(unique.values())[:workers]
 
 
-def prepare_uk(out, path):
+def prepare_example(out, path):
     with path.open("rb") as src:
-        src.seek(4 * 1024 * 8)
+        src.seek((TW_PAGE - 1) * 1024 * 8)
         page = struct.unpack("<1024q", src.read(8192))
     base = min(page)
     widths = [(x - base).bit_length() for x in page]
@@ -62,7 +63,7 @@ def prepare_uk(out, path):
         metadata = ((1024 + s - 1) // s) * max(widths).bit_length()
         value = sum(max(widths[i:i+s]) * min(s, 1024-i) for i in range(0, 1024, s))
         costs.append(dict(s=s, value_bits=value, width_bits=metadata, total_bits=value + metadata))
-    write(out / "uk_page5.csv", costs)
+    write(out / "example.csv", costs)
 
 
 def measure(process, variants, seed, smoke, dest):
@@ -289,8 +290,8 @@ def main():
     caps = ((args.capacity,) if args.capacity else CAPS) if args.task == "sweep" else (1024,)
     for label, path in datasets:
         (out / label).mkdir()
-        if "prepare" in modes and label == "UK":
-            prepare_uk(out / label, path)
+        if "prepare" in modes and label == "TW":
+            prepare_example(out, path)
     performance, search, histogram, ties = [], [], [], []
     variation = []
     for cap in caps:

@@ -27,16 +27,30 @@ struct Choice {
     int s, cost;
     bool operator==(const Choice &) const = default;
 };
-inline std::array<uint16_t, limit + 1> forward{};
+// Section 3.1.2. The first prime to reach a composite is its smallest
+// prime factor. The quotient is therefore its largest proper divisor.
+using Forward = std::array<uint16_t, limit + 1>;
+inline Forward make_forward() {
+    Forward table{};
+    for (int p = 2; p <= limit / 2; ++p) {
+        if (table[p]) continue;
+        for (int s = 2 * p; s <= limit; s += p)
+            if (!table[s]) table[s] = s / p;
+    }
+    table[2] = 1; // Set this after sieving. Other primes have no predecessor.
+    return table;
+}
+
+inline Forward forward{};
 inline void load_forward(const std::string &file = "forward.txt") {
     std::ifstream in(file);
-    for (int s = 0; s <= limit; s++) {
-        int p;
-        require(bool(in >> p) && p >= 0 && (!p || (p < s && s % p == 0)), "invalid predecessor");
-        forward[s] = p;
+    const auto expected = make_forward();
+    for (int s = 0; s <= limit; ++s) {
+        int parent;
+        require(bool(in >> parent) && parent == expected[s], "predecessor table mismatch");
+        forward[s] = parent;
     }
-    int extra;
-    require(!(in >> extra) && forward[2] == 1, "invalid predecessor table length");
+    require((in >> std::ws).eof(), "extra predecessor table entries");
 }
 // Codes are in paper order. A candidate that was actually evaluated overrides any mark.
 struct Profile {

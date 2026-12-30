@@ -242,9 +242,9 @@ def cost(folder):
             metadata=int(r["width_bits"]),
             total=int(r["total_bits"]),
         )
-        for r in read(folder / "UK/uk_page5.csv")
+        for r in read(folder / "example.csv")
     ]
-    check([r["s"] for r in costs] == list(range(1, 1025)), "Expected all pack sizes on UK page 5")
+    check([r["s"] for r in costs] == list(range(1, 1025)), "Expected all pack sizes on the example page")
     check(all(r["total"] == r["value"] + r["metadata"] for r in costs), "Inconsistent storage costs")
     step = 500 * max(1, (max(r["total"] for r in costs) + 1499) // 1500)
     multiples = [costs[3 * 2**i - 1] for i in range(9)]
@@ -309,8 +309,16 @@ def histogram(folder):
             else:
                 label(left - 9.3, pos, str(10**p), size=7.1, w=13, right=True)
         il, it, iw, ih = left + 0.27 * width, top + 0.05 * h, 0.58 * width, 0.40 * h
-        if title == "AB":
-            il -= 5.75  # Clear the tall tail bin at the right of the inset.
+        # Position the zoomed range only in the unused part of each histogram.
+        if title in ("AB", "TW"):
+            il -= 5.75
+        if title in ("MS", "FS"):
+            il -= 3.4
+        if title == "CV":
+            il, iw = left + .482 * width, .45 * width
+        if title == "MA":
+            il, it, iw, ih = left + .29 * width, top + 2.15, .57 * width, 6.25
+        limit = {"MA": 1, "MS": 4}.get(title, 100)
         color = COLORS[0]
         values = frequencies[title]
         for start in range(1, 1025, 16):
@@ -330,7 +338,8 @@ def histogram(folder):
             art.stroke(art.shapes[-1], "333333", 0.07)
         for s, pct in values.items():
             if s <= 32:
-                bh = pct / 100 * ih
+                check(0 < pct <= limit, 'Unexpected inset height')
+                bh = pct / limit * ih
                 rect(
                     il + iw * (s - 0.84) / 32.2 + 0.30 / art.SCALE,
                     it + ih - bh,
@@ -346,10 +355,10 @@ def histogram(folder):
             xx = il + iw * (v - 0.4) / 32.2
             line(xx, it + ih, xx, it + ih + 1, weight=0.25)
             label(xx, it + ih + 4.6, str(v), size=6.6, w=9)
-        for v in (0, 100):
-            yy = it + ih * (1 - v / 100)
+        for v in (0, limit):
+            yy = it + ih * (1 - v / limit)
             line(il - 1, yy, il, yy, weight=0.25)
-            label(il - 7.3, yy, str(v), w=11, right=True, size=6.6)
+            label(il - 7.3, yy, str(v), w=11, right=True, size=6 if title == "MA" else 6.6)
     return deck
 
 
@@ -370,7 +379,7 @@ def fixed_scale(index, values):
 
 
 def fixed_sizes(folder):
-    """Editable seven-size comparison and per-page references at capacity 1024."""
+    """Editable fixed-size comparison and per-page references at capacity 1024."""
     methods, series = fixed_results(folder)
     deck = new(249, 107)
     colors = ("727272", "D62728")
@@ -386,8 +395,8 @@ def fixed_sizes(folder):
     bar(18, 3.2, 17, 5.2, COLORS[0], 0, "Fixed legend")
     label(53, 5.6, "BP (Fixed)", size=7.3, w=36)
     for i, x in enumerate((76, 158)):
-        dashed(x, 5.8, 17, i, methods[7+i] + " legend")
-        label(x + 46, 5.6, f"BP ({methods[7+i]})", size=7.3, w=59)
+        dashed(x, 5.8, 17, i, methods[-2+i] + " legend")
+        label(x + 46, 5.6, f"BP ({methods[-2+i]})", size=7.3, w=59)
 
     titles = ("(a) Compression ratio", "(b) Compression time", "(c) Decompression time")
     for i, (left, key) in enumerate(zip((20, 101, 182), FIXED_METRICS)):
@@ -395,20 +404,21 @@ def fixed_sizes(folder):
         high, step = fixed_scale(i, values)
         label(left + 30, 20, titles[i], size=7.15, w=80)
         frame(left, 27, 60, 56)
-        label(left - 15.7, 55, "Time (ns/point)" if i else "Compression ratio", size=7, angle=270, w=60)
+        label(left - 15.7, 55, "Time (ns/point)" if i else "compression ratio", size=7, angle=270, w=60)
         for tick in range(round(high / step) + 1):
             y = 83 - 56*tick*step/high
             line(left - 1.3, y, left, y, weight=0.34)
             label(left - 7.8, y, f"{tick*step:g}", size=6.75, w=10, right=True)
         for j, size in enumerate(FIXED_SIZES):
-            x = left + (j + 0.6)*60/7.2
+            pitch = 60 / (len(FIXED_SIZES) + .2)
+            x = left + (j + .6) * pitch
             height = 56*values[j]/high
-            bar(x - 2.8, 83 - height, 5.6, height, COLORS[0], 0, f"Fixed-{size} {key}")
+            bar(x - pitch * .335, 83 - height, pitch * .67, height, COLORS[0], 0, f"Fixed-{size} {key}")
             line(x, 83, x, 84.3, weight=0.34)
-            label(x, 90, str(size), size=6.75, angle=303, w=13)
+            label(x, 90, str(size), size=6.4, angle=290, w=13)
         label(left + 30, 101, "Pack size *s*", size=7.2, w=53)
         for j, method in enumerate(methods[-2:]):
-            dashed(left, 83 - 56*values[7+j]/high, 60, j, f"{method} {key}")
+            dashed(left, 83 - 56*values[-2+j]/high, 60, j, f"{method} {key}")
     return deck
 
 
@@ -451,13 +461,22 @@ def comparison(folder, sweep=False):
         values = [number(row, metric) for row in data.values()]
         check(min(values) >= 0 and (i == 3 or min(values) > 0), f"Invalid {metric}")
         low, high = (
-            (min(1, 0.75 * min(values)), max(250 if sweep else 120, max(values) * 1.05))
+            (min(1, 0.75 * min(values)), max(250 if sweep else 200, max(values) * 1.15))
             if i == 1
             else (0, 100 if i == 3 else max(values) * 1.12)
         )
+        # Keep the paper scale for Figure 13(a) and expand for new measurements.
+        if sweep and i == 0 and 5 <= min(values) and max(values) <= 7.5:
+            low, high = 5.0, 7.5
+            ticks = [5, 5.5, 6, 6.5, 7, 7.5]
         if i == 2:
             high = max(2.5 if sweep else 4.0, 1.05 * max(values))
             ticks = [0, 1, 2] if sweep else [0, 1, 2, 3, 4]
+            if sweep and high >= 3:
+                ticks = list(range(0, floor(high) + 1))
+            if not sweep and high > 4.2:
+                high = 2 * ceil(high / 2)
+                ticks = list(range(0, high + 1, 2))
         if i in (0, 2) and not 0.55 * high <= max(ticks) <= high:
             step = spacing(high)
             ticks = [j * step for j in range(floor(high / step) + 1)]
@@ -465,7 +484,7 @@ def comparison(folder, sweep=False):
         def y(v):
             if i == 1:
                 return bottom - h * log10(v / low) / log10(high / low)
-            return bottom - h * v / high
+            return bottom - h * (v - low) / (high - low)
 
         check(low <= min(values) and max(values) <= high, "Invalid axis range")
         panel_title(left + w / 2, top - 7.5, f"({chr(97+i)}) {subtitle}")
@@ -506,14 +525,14 @@ def comparison(folder, sweep=False):
 
 
 def tradeoff_panel(data, left, top, w, h):
-    # First compute each method's unweighted means over the ten datasets.
+    # First compute each method's unweighted means over the ten series.
     def averages(metric):
         return [mean(number(data[key, method], metric) for key in TABLE) for method in METHODS]
 
     ratios, times = averages("ratio"), averages("encode_ns_per_point")
-    margin = max(0.03, 0.12 * (max(ratios) - min(ratios)))
+    margin = max(0.03, 0.16 * (max(ratios) - min(ratios)))
     start, end = min(ratios) - margin, max(ratios) + margin
-    low, high = min(1, .75 * min(times)), max(120, 1.05 * max(times))
+    low, high = min(1, .75 * min(times)), max(200, 1.35 * max(times))
     bottom = top + h
 
     def x(v):

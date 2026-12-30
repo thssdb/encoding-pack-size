@@ -1,7 +1,6 @@
 """Small end-to-end tests for the input and drawing entry points."""
 
 import shutil
-import gzip
 from collections import Counter
 import hashlib
 import io
@@ -26,26 +25,19 @@ from suite import CAPS, FIXED_METRICS, FIXED_SIZES, NAMES, SEARCH, savings, summ
 
 
 class InputTests(unittest.TestCase):
-    def test_shard_order_and_integrity(self):
+    def test_csv_order_and_integrity(self):
         self.assertEqual(tuple(inputs.EXPECTED), TABLE)
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            folder = root / "NY"
-            folder.mkdir()
-            with self.assertRaises(ValueError):
-                inputs.sources(root, "NY")
-            for i in reversed(range(72)):
-                name = f"{2010+i//12}-{1+i%12:02}.csv.gz"
-                with gzip.open(folder / name, "wt") as stream:
-                    stream.write(f"{i-1}\n")
-            ordered = inputs.sources(root, "NY")
-            expected = struct.pack("<72q", *range(-1, 71))
-            signature = (72, hashlib.sha256(expected).hexdigest())
+            path = Path(tmp) / "data.csv"
+            path.write_text("12\n-5\n12\n")
+            expected = struct.pack("<3q", 12, -5, 12)
+            signature = (3, hashlib.sha256(expected).hexdigest())
             output = io.BytesIO()
-            inputs.verify(ordered, signature, output)
+            inputs.verify([path], signature, output)
             self.assertEqual(output.getvalue(), expected)
+            path.write_text("12\n12\n-5\n")
             with self.assertRaises(ValueError):
-                inputs.verify(ordered[::-1], signature)
+                inputs.verify([path], signature)
 
 
 def fixtures(root, transforms=("BP",)):
@@ -55,9 +47,8 @@ def fixtures(root, transforms=("BP",)):
         shutil.copyfile(Path(__file__).parent / "figure16" / name, root / "simd" / name)
     shutil.copyfile(Path(__file__).parent / "fixed/means.csv", root / "fixed/means.csv")
     dist = root / "distributions"
-    (dist / "UK").mkdir()
     write(
-        dist / "UK/uk_page5.csv",
+        dist / "example.csv",
         [
             dict(s=s, value_bits=1024, width_bits=(1023 + s) // s, total_bits=1024 + (1023 + s) // s)
             for s in range(1, 1025)
@@ -65,12 +56,12 @@ def fixtures(root, transforms=("BP",)):
     )
     write(
         dist / "histogram.csv",
-        [dict(dataset=k, transform=t, s=3, pages=2) for k, t in product(TABLE, transforms)],
+        [dict(dataset=k, transform=t, s=64, pages=2) for k, t in product(TABLE, transforms)],
     )
     write(
         dist / "pooled.csv",
         [
-            dict(transform=t, first=i, last=i + 15, pages=20 if i == 1 else 0)
+            dict(transform=t, first=i, last=i + 15, pages=20 if i == 49 else 0)
             for t, i in product(transforms, range(1, 1025, 16))
         ],
     )
@@ -136,12 +127,12 @@ def fixtures(root, transforms=("BP",)):
 
 class TimingTests(unittest.TestCase):
     def test_figure18_complete_inputs(self):
-        with TemporaryDirectory() as tmp, patch.object(system, "TABLE", ("UK",)):
+        with TemporaryDirectory() as tmp, patch.object(system, "TABLE", ("MS",)):
             folder = Path(tmp)
-            (folder / "UK.bin").write_bytes(bytes(8))
+            (folder / "MS.bin").write_bytes(bytes(8))
             with self.assertRaisesRegex(ValueError, "full Table 2 sequence"):
                 system.table_counts(folder)
-            (folder / "UK.bin").write_bytes(bytes(8 * inputs.EXPECTED["UK"][0]))
+            (folder / "MS.bin").write_bytes(bytes(8 * inputs.EXPECTED["MS"][0]))
             with self.assertRaisesRegex(ValueError, "Input mismatch"):
                 system.table_counts(folder)
         self.assertEqual(system.MODES, {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"})
@@ -191,12 +182,12 @@ class TimingTests(unittest.TestCase):
         # The slow last round distinguishes a mean from a median.
         times = Counter({("S", name, r): 100 if r == 49 else 50
                          for name in SEARCH for r in range(50)})
-        parts = [("UK", 1024, Counter({8: 1}), 0, {}, times)]
-        row = summarize("UK", 10, 1024, parts, {"search"})[3]
+        parts = [("MS", 1024, Counter({8: 1}), 0, {}, times)]
+        row = summarize("MS", 10, 1024, parts, {"search"})[3]
         self.assertAlmostEqual(row["ALL"], 5.1)
         del times["S", "ALL", 49]
         with self.assertRaises(ValueError):
-            summarize("UK", 10, 1024, parts, {"search"})
+            summarize("MS", 10, 1024, parts, {"search"})
 
 
 class PlotTests(unittest.TestCase):
@@ -222,7 +213,7 @@ class PlotTests(unittest.TestCase):
     def test_figure12_geometry(self):
         folder = Path(__file__).parent / "fixed"
         shapes = charts.fixed_sizes(folder).slides[0].shapes
-        for metric, ceiling in zip(FIXED_METRICS, (10, 20, 3)):
+        for metric, ceiling in zip(FIXED_METRICS, (10, 32, 4.5)):
             for row in read(folder / "means.csv"):
                 tag = f"{row['method']} {metric}"
                 items = [shape for shape in shapes if shape.name == tag]
@@ -263,8 +254,16 @@ class PlotTests(unittest.TestCase):
         names = [shape.name for shape in shapes]
         titles = [name for name in names if name.startswith("(")]
         self.assertEqual(titles, [f"({chr(97+i)}) {name}" for i, name in enumerate(sorted(TABLE))])
+        inset_heights = {shape.name: shape.height.pt / drawing.SCALE for shape in shapes}
         for dataset, counts in by_dataset.items():
             total = sum(counts.values())
+            limit = {"MA": 1, "MS": 4}.get(dataset, 100)
+            height = 6.25 if dataset == "MA" else 19.2
+            for size, pages in counts.items():
+                if size <= 32 and pages:
+                    pct = 100 * pages / total
+                    tag = f"{dataset} BP s={size}: {pct:g}%"
+                    self.assertAlmostEqual(inset_heights[tag], height * pct / limit, places=4)
             expected = {f"{dataset} BP s={size}: {100 * pages / total:g}%"
                         for size, pages in counts.items() if pages and size <= 32}
             self.assertEqual({name for name in names if name.startswith(f"{dataset} BP s=")}, expected)
@@ -343,7 +342,7 @@ class PlotTests(unittest.TestCase):
         deck = charts.layouts_figure(folder)
         labels = {s.text for s in deck.slides[0].shapes if s.has_text_frame}
         self.assertTrue({"Sprintz", "ALP", "LeCo", "TS2Diff", "NeaTS"} <= labels)
-        self.assertTrue({"0", "120", "7280", "7310", "7340"} <= labels)
+        self.assertTrue({"0", "120", "6750", "6780", "6810"} <= labels)
 
     def test_layout_axis_covers_new_timings(self):
         times = np.array([[20., 22., 24.], [40., 48., 51.], [8., 16., 32.], [813., 822., 829.]])
@@ -365,10 +364,10 @@ class PlotTests(unittest.TestCase):
                 charts.layouts_figure(root)
 
     def test_missing_and_duplicate_rows(self):
-        row = dict(dataset="UK")
+        row = dict(dataset="MS")
         for rows in ([], [row, row]):
             with self.assertRaises(ValueError):
-                charts.indexed(rows, ("dataset",), ["UK"])
+                charts.indexed(rows, ("dataset",), ["MS"])
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 CAPACITIES = tuple(map(str, (128, 256, 512, 1024, 2048, 4096, 8192)))
 ADAPTIVE = ("Prune-Pow2", "Prune-RMQ")
 METHODS = ("Fixed", "All", *ADAPTIVE)
-FIXED = tuple(f"Fixed-{s}" for s in (8, 16, 32, 64, 128, 256, 512)) + ADAPTIVE
+FIXED = tuple(f"Fixed-{s}" for s in (2, 4, 8, 16, 32, 64, 128, 256, 512)) + ADAPTIVE
 SEARCH = ("ALL", "PRUNE", "RMQ", "PRUNE_RMQ", "POW2", "PRUNE_POW2")
 
 
@@ -45,8 +45,25 @@ class ReportedTests(unittest.TestCase):
                     self.close(row[metric], mean(map(float, values)), (folder, key, metric))
         return data
 
+    def test_prime_predecessors(self):
+        table = list(map(int, (ROOT / "cpp/bp/forward.txt").read_text().splitlines()))
+        self.assertEqual((len(table), table[:3]), (8193, [0, 0, 1]))
+        # Independent trial division checks all composite entries and all zero primes.
+        for s in range(3, len(table)):
+            parent = next((s // d for d in range(2, math.isqrt(s)+1) if s % d == 0), 0)
+            self.assertEqual(table[s], parent, s)
+
+    def test_tw_example(self):
+        data = read(ROOT / "distributions/example.csv")
+        self.assertEqual([int(r["s"]) for r in data], list(range(1, 1025)))
+        totals = [int(r["total_bits"]) for r in data]
+        for s, row in enumerate(data, 1):
+            self.assertEqual(int(row["width_bits"]), 4 * math.ceil(1024 / s))
+            self.assertEqual(int(row["value_bits"]) + int(row["width_bits"]), totals[s-1])
+        self.assertEqual((min(totals), totals[2], totals.count(min(totals))), (6024, 6024, 1))
+
     def test_pages_ties_and_distributions(self):
-        self.assertEqual(TABLE, tuple("AB CS CV FS MT NY ON QQ RF UK".split()))
+        self.assertEqual(TABLE, tuple("AB CS CV FS MA MS MT ON RF TW".split()))
         hist = read(ROOT / "distributions/histogram.csv")
         self.assertEqual([r["dataset"] for r in hist], sorted(r["dataset"] for r in hist))
         self.assertEqual(len({(r["dataset"], r["s"]) for r in hist}), len(hist))
@@ -66,7 +83,7 @@ class ReportedTests(unittest.TestCase):
             self.assertEqual(int(sweep[ds, "1024", "All"]["pages"]), by_dataset[ds])
             self.assertTrue(0 <= int(row["tied"]) <= by_dataset[ds])
         self.assertEqual((sum(by_dataset.values()), sum(int(r["tied"]) for r in ties.values())),
-                         (1_436_188, 16_409))
+                         (1_440_901, 97_701))
         pooled = self.grid("distributions/pooled.csv", ("first",), map(str, range(1, 1025, 16)))
         for (first,), row in pooled.items():
             self.assertEqual((row["transform"], int(row["last"]), int(row["pages"])),
@@ -76,7 +93,15 @@ class ReportedTests(unittest.TestCase):
         sweep = self.mean_table("sweep", ("transform", "capacity", "method"), (("BP",), CAPACITIES, METHODS))
         fixed = self.mean_table("fixed", ("method",), (FIXED,))
         points = {ds: int(fixed[ds, "Fixed-8"]["n"]) for ds in TABLE}
-        self.assertEqual(sum(points.values()), 1_470_651_828)
+        self.assertEqual(sum(points.values()), 1_475_479_236)
+        manifest = self.grid("table2.csv", ("dataset",), TABLE)
+        for (ds,), r in manifest.items():
+            self.assertEqual(int(r["points"]), points[ds])
+            self.assertEqual(int(r["pages"]), math.ceil(points[ds] / 1024))
+            self.assertTrue(0 <= float(r["sd_width"]) <= int(r["max_width"]))
+            self.assertRegex(r["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(sum(int(r["pages"]) for r in sweep.values() if r["method"] == "All"),
+                         22_874_278)
         pruning = self.grid("figure14/per_dataset.csv", ("dataset", "method"), TABLE, ADAPTIVE)
         for (ds, _, cap, method), row in sweep.items():
             n, size = points[ds], int(cap)
@@ -111,10 +136,11 @@ class ReportedTests(unittest.TestCase):
 
     def test_figure12_against_best_fixed_size(self):
         rows = self.grid("fixed/per_dataset.csv", ("dataset", "method"), TABLE, FIXED)
+        expected = dict(AB=2, CS=2, CV=16, FS=8, MA=64, MS=64, MT=4, ON=2, RF=8, TW=4)
         for ds in TABLE:
             sizes = {m: int(rows[ds, m]["compressed_bytes"]) for m in FIXED}
             best = min(FIXED[:-2], key=sizes.get)
-            self.assertEqual(best, {"CS": "Fixed-512", "CV": "Fixed-16"}.get(ds, "Fixed-8"))
+            self.assertEqual(best, f"Fixed-{expected[ds]}")
             for method in ADAPTIVE:
                 self.assertLess(sizes[method], sizes[best], (ds, method, best))
 

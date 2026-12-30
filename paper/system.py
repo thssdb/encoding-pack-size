@@ -15,32 +15,67 @@ MODES = {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"}
 METRICS = {"encode": "Write Encode", "write_io": "Write IO", "write": "Write Time",
            "read_io": "Read IO", "decode": "Read Decode", "read": "Read Time"}
 TEST = "SprintzPackSize8VsOptimal."
+TW_STREAMS = ("TW1", "TW2")
+
+
+def split_tw(path, out, digest):
+    """Split before duplication. Each range and each copy ends on a full page."""
+    size = path.stat().st_size
+    check(size > 0 and size % (2 * 1024 * 8) == 0, "Expected an even number of TW pages")
+    out.mkdir()
+    decoded = hashlib.sha256()
+    with path.open("rb") as src:
+        for name in TW_STREAMS:
+            with (out / (name + ".bin")).open("xb") as dst:
+                remaining = size // 2
+                while remaining:
+                    block = src.read(min(8 << 20, remaining))
+                    check(block, "Truncated TW range")
+                    decoded.update(block)
+                    dst.write(block)
+                    remaining -= len(block)
+        check(not src.read(1) and decoded.hexdigest() == digest, "TW input changed during split")
+
+
+def stream_samples(writes, reads, name, n, mode):
+    a, b = [[r for r in batch if r["Dataset"] == name + ".bin" and r["Mode"] == mode]
+            for batch in (writes, reads)]
+    check(len(a) == len(b) == 50, "expected 50 samples per method and phase")
+    size = int(a[0]["TsFile Size (bytes)"])
+    check(0 < size < 2**32, "stream exceeds the 32-bit length field")
+    check(all(int(r["Points"]) == n and int(r["TsFile Size (bytes)"]) == size
+              and int(r["Read Passes"]) == 1 for r in a + b), "stream or pass count changed")
+    for r in a + b:
+        for phase_name, cpu in (("Write", "Encode"), ("Read", "Decode")):
+            check(int(r[phase_name + " Time (ns)"]) == int(r[phase_name + " IO (ns)"]) +
+                  int(r[f"{phase_name} {cpu} (ns)"]), "inconsistent phase times")
+    # Direct reads round up each file independently, before the ranges are combined.
+    check(all(int(r["Storage Read (bytes)"]) == (size+511)//512*512
+              and int(r["Write Time (ns)"]) == 0 for r in b), "direct I/O accounting")
+    return size, a, b
 
 
 def summarize(writes, reads, counts, variation=None):
-    result = []
+    """Sum both TW ranges within each round. Each dataset contributes one mean."""
     check(len(writes) == len(reads) == 100 * len(counts), "unexpected sample count")
-    for name, n in counts.items():
+    groups = {key: (key,) for key in counts if key not in TW_STREAMS}
+    if any(key in counts for key in TW_STREAMS):
+        check(all(key in counts for key in TW_STREAMS) and "TW" not in groups and
+              counts["TW1"] == counts["TW2"], "Expected two equal TW ranges")
+        groups["TW"] = TW_STREAMS
+    result = []
+    for name, parts in groups.items():
+        n = sum(counts[key] for key in parts)
         for mode, method in MODES.items():
-            a, b = [[r for r in batch if r["Dataset"] == name + ".bin" and r["Mode"] == mode]
-                    for batch in (writes, reads)]
-            check(len(a) == len(b) == 50, "expected 50 samples per method and phase")
-            size = int(a[0]["TsFile Size (bytes)"])
-            check(all(int(r["Points"]) == n and int(r["TsFile Size (bytes)"]) == size
-                      and int(r["Read Passes"]) == 1 for r in a + b), "stream or pass count changed")
-            for r in a + b:
-                for phase_name, cpu in (("Write", "Encode"), ("Read", "Decode")):
-                    check(int(r[phase_name + " Time (ns)"]) == int(r[phase_name + " IO (ns)"]) +
-                          int(r[f"{phase_name} {cpu} (ns)"]), "inconsistent phase times")
-            check(all(int(r["Storage Read (bytes)"]) == (size+511)//512*512
-                      and int(r["Write Time (ns)"]) == 0 for r in b), "direct I/O accounting")
+            files = [stream_samples(writes, reads, key, counts[key], mode) for key in parts]
+            size = sum(item[0] for item in files)
             stats = {}
             for key, event in METRICS.items():
-                batch = a if event.startswith("Write") else b
-                durations = [int(r[event + " (ns)"]) for r in batch]
-                stats[key + "_ns_per_point"] = mean(durations) / n
+                phase = 1 if event.startswith("Write") else 2
+                values = [sum(int(part[phase][i][event + " (ns)"]) for part in files) / n
+                          for i in range(50)]
+                stats[key + "_ns_per_point"] = mean(values)
                 if variation is not None:
-                    values = [duration / n for duration in durations]
                     variation.append(dict(dataset=name, method=method, operation=key, **timing_stats(values)))
             result.append(dict(dataset=name, method=method, ratio=8*n/size, **stats))
     return result
@@ -77,7 +112,7 @@ def read_measurements(work, label, points, direct):
     return read(work / "raw_samples.csv")
 
 
-def phase(binary, folder, out, cpu, direct, counts):
+def phase(binary, folder, out, cpu, direct, counts, tw_folder):
     out.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TSFILE_", "GTEST_"))}
     env.update(TSFILE_BENCHMARK_DATA_DIR=str(folder.resolve()), TSFILE_BENCHMARK_DATA_REPEAT="2",
@@ -100,7 +135,9 @@ def phase(binary, folder, out, cpu, direct, counts):
         print(out.name, label, flush=True)
         work = out / label
         work.mkdir()
-        env.update(TSFILE_DATASET_NAMES=label + ".bin", TSFILE_BENCHMARK_OUTPUT_DIR=str(work.resolve()))
+        source = tw_folder if label in TW_STREAMS else folder
+        env.update(TSFILE_BENCHMARK_DATA_DIR=str(source.resolve()), TSFILE_DATASET_NAMES=label + ".bin",
+                   TSFILE_BENCHMARK_OUTPUT_DIR=str(work.resolve()))
         log = work / "run.log"
         with log.open("x") as stream:
             subprocess.run(command + ["--gtest_filter=" + TEST + "CsvBenchmarkFairOrder"], env=env,
@@ -122,10 +159,15 @@ def main():
     read_cpu = args.cpu if args.read_cpu is None else args.read_cpu
     check({args.cpu, read_cpu} <= os.sched_getaffinity(0), "CPU outside allowed set")
     counts = table_counts(args.input)
+    # The Fixed stream for two full copies of TW exceeds 2**32 - 1 bytes.
+    total_tw = counts.pop("TW")
+    counts.update({key: total_tw // 2 for key in TW_STREAMS})
     check(max(counts.values()) < 2**31 - 1, "duplicated column exceeds benchmark range")
     args.out.mkdir(parents=True, exist_ok=False)
-    writes = phase(args.binary, args.input, args.out / "write", args.cpu, False, counts)
-    reads = phase(args.binary, args.input, args.out / "read", read_cpu, True, counts)
+    tw_folder = args.out / "tw-parts"
+    split_tw(args.input / "TW.bin", tw_folder, EXPECTED["TW"][1])
+    writes = phase(args.binary, args.input, args.out / "write", args.cpu, False, counts, tw_folder)
+    reads = phase(args.binary, args.input, args.out / "read", read_cpu, True, counts, tw_folder)
     variation = []
     rows = summarize(writes, reads, counts, variation)
     write(args.out / "variation.csv", variation)

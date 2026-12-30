@@ -139,7 +139,7 @@ int main(int argc,char**argv) try {
                 raw<<codec<<','<<label<<','<<mode<<','<<id/2<<','<<id%2<<','<<r<<','<<z.groups<<','<<z.points<<','<<z.bytes<<','<<z.enc<<','<<z.dec<<','<<z.gpu<<','<<z.det<<'\n';
             }
             raw.flush();
-            if(label=="NY"&&(r==0||(r+1)%5==0))cerr<<label<<" round "<<r+1<<" of "<<rounds<<" at "<<time(nullptr)<<endl;
+            if(label=="TW"&&(r==0||(r+1)%5==0))cerr<<label<<" round "<<r+1<<" of "<<rounds<<" at "<<time(nullptr)<<endl;
         }
         cerr<<label<<" PASS "<<mode<<" "<<rounds<<" rounds"<<endl;
     }
