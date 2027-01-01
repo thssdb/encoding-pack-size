@@ -25,7 +25,7 @@ python3 -B paper/plot.py 17 --simd target/hardware-summary \
   --out target/hardware-figure --pptx-only
 ```
 
-Use the [Table 2 manifest](../table2.csv) for AB, CS, CV, FS, MA, MS, MT, ON, RF and TW. The hardware experiment reads the full TW sequence as one input. Only the TsFile benchmark splits TW into two files. See the [input guide](../README.md#input-contract) for offline archives.
+Use the [Table 2 manifest](../table2.csv) for AB, CS, CV, FS, MA, MS, MT, ON, RF and TW. The hardware and TsFile experiments each read TW as one complete sequence. See the [input guide](../README.md#input-contract) for offline archives.
 
 Use fresh run, summary, and figure directories. Pass `fl`, `sc`, or `galp` in place of `all` to build a single codec. The run command verifies the point counts and input hashes before starting. It runs the six codec and row-group combinations sequentially. It keeps reference streams and page traces in memory during each run. The largest sequence requires several GiB of RAM beyond the input files on disk.
 

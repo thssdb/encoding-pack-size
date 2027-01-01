@@ -155,6 +155,19 @@ class TimingTests(unittest.TestCase):
             for key in ("ratio", "write_ns_per_point", "read_ns_per_point"):
                 self.assertIn(format(float(total[key]), ".3f" if key == "ratio" else ".2f"), labels)
 
+    def test_figure18_timing_segments(self):
+        folder = Path(__file__).parent / "figure17"
+        shapes = charts.system(folder).slides[0].shapes
+        data = read(folder / "means.csv")
+        for op, cpu, limit in (("write", "encode", 160), ("read", "decode", 60)):
+            for name, metric in [(op, cpu), (op + "_io", op + "_io")]:
+                bars = sorted((s for s in shapes if s.name == name + "_ns_per_point"),
+                              key=lambda s: s.left.pt)
+                self.assertEqual(len(bars), 2)
+                for bar, row in zip(bars, data):
+                    height = float(row[metric + "_ns_per_point"]) * 61 / limit
+                    self.assertAlmostEqual(bar.height.pt / drawing.SCALE, height, places=4)
+
     def test_figure17_equal_dataset_weights(self):
         folder = Path(__file__).parent / "figure16"
         rows = read(folder / "per_dataset.csv")

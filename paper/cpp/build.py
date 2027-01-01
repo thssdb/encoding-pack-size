@@ -33,6 +33,9 @@ def adapt(dest, name):
     if name == "TsFile":
         for header in ["bp_prune_rmq.h", "page_pack_search.h"]:
             shutil.copyfile(HERE / header, dest / "cpp/src/encoding/optimal" / header)
+        # Figure 18 uses its own page-aligned stream while the upstream tests retain their codec.
+        for name_in_test in ("page_bits.h", "page_codec.h", "page_tests.inc"):
+            shutil.copyfile(HERE / "sprintz_page" / name_in_test, dest / "cpp/test/encoding" / name_in_test)
     for file, expected in json.loads((HERE / "adapted.json").read_text())[name].items():
         if sha256((dest / file).read_bytes()).hexdigest() != expected:
             raise ValueError(f"adapted file differs from the experiment: {file}")

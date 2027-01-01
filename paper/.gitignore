@@ -12,6 +12,7 @@ __pycache__/
 !/figure16/timings.csv
 !/figure17/means.csv
 !/figure17/per_sequence.csv
+!/figure17/stream-sizes.csv
 *.log
 *.tsfile
 !/distributions/histogram.csv

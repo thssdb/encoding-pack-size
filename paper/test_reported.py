@@ -177,6 +177,22 @@ class ReportedTests(unittest.TestCase):
                 self.close(row[f"{total}_ns_per_point"], float(row[f"{operation}_ns_per_point"])
                            + float(row[f"{total}_io_ns_per_point"]), (key, total))
 
+    def test_figure18_single_copy_streams(self):
+        methods = ("Fixed", "Prune-RMQ")
+        data = self.grid("figure17/per_sequence.csv", ("dataset", "method"), TABLE, methods)
+        sizes = self.grid("figure17/stream-sizes.csv", ("dataset", "method"), TABLE, methods)
+        points = {row["dataset"]: int(row["points"]) for row in read(ROOT / "table2.csv")}
+        for (ds, method), row in sizes.items():
+            n, size = int(row["points"]), int(row["encoded_bytes"])
+            self.assertEqual(n, points[ds])
+            self.assertEqual(int(row["requests_per_pass"]), (size + 4095) // 4096)
+            self.close(row["compression_ratio"], 8 * n / size, (ds, method))
+            self.close(data[ds, method]["ratio"], 8 * n / size, (ds, method))
+        for op, slower in (("write", {"FS", "MT"}), ("read", set())):
+            field = op + "_ns_per_point"
+            self.assertEqual({ds for ds in TABLE if float(data[ds, "Prune-RMQ"][field])
+                              > float(data[ds, "Fixed"][field])}, slower)
+
     def test_integration_variation(self):
         for group, keys, n in (("figure15", ("dataset", "codec", "method"), 300),
                                ("figure16", ("dataset", "codec", "policy", "backend"), 520),

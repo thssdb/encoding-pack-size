@@ -826,11 +826,9 @@ def system(folder):
             ("write_ns_per_point", "write_io_ns_per_point"),
             ("read_ns_per_point", "read_io_ns_per_point"),
         ][j]
-        # Use the published axes, expanding them for slower machines.
-        step = (2, 160, 45)[j]
+        # Scale each time axis to the slower of the two measured methods.
         headroom = 1.15 * max(row[total] for row in rows)
-        if headroom > 4 * step:
-            step = spacing(headroom)
+        step = 2 if j == 0 else spacing(headroom)
         ticks = [i * step for i in range(max(4, ceil(headroom / step)) + 1)]
         limit = ticks[-1]
 

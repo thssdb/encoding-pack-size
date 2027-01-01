@@ -47,7 +47,7 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 15 | sweep: [per_dataset.csv](sweep/per_dataset.csv) | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
 | 16 | layouts: [per_dataset.csv](figure15/per_dataset.csv), [means.csv](figure15/means.csv) | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
 | 17 | simd: [per_dataset.csv](figure16/per_dataset.csv), [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
-| 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz in TsFile on Table 2 with Fixed (s = 8) and Prune-RMQ |
+| 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz with page-end padding, 4 KiB synchronous writes and direct reads |
 
 Figure numbers follow the current paper. The data directories for the
 pruning breakdown, layouts, SIMD and TsFile retain their original names
@@ -351,8 +351,8 @@ eliminate all remaining sizes at once.
 ## C++ comparisons
 
 Use GCC with GNU C++17 and libstdc++ for layouts. The system benchmark requires Linux,
-CMake 3.x, a C++ toolchain, GoogleTest 1.12.1 and a filesystem supporting
-512-byte direct reads. We used GCC 11.4 for the reported measurements.
+CMake, a C++ toolchain, GoogleTest 1.12.1 and a filesystem supporting
+4 KiB direct reads. We used GCC 11.4 for the reported measurements.
 The build helper exports pinned Git objects to a **new** directory,
 applies the patches there and verifies the adapted source hashes. It never
 checks out a branch in the supplied repositories. Full clones or local
@@ -514,20 +514,69 @@ between the host and an NVIDIA A100.
 
 ### Figure 18
 
-The [per-sequence results](figure17/per_sequence.csv) cover both methods
-on the ten complete [Table 2 inputs](#input-contract). The chart uses the
-[overall means](figure17/means.csv). To redraw it without running TsFile,
-use the following command.
+Figure 18 compares Sprintz with Fixed (`s = 8`) and Prune-RMQ. Each method
+processes **one copy** of each complete [Table 2 sequence](table2.csv),
+including TW as one input of 1,006,426,112 integers. The ten inputs total
+1,475,479,236 integers. We measure the Sprintz streams separately from
+TsFile container processing.
+
+#### Redraw from the published results
 
 ```sh
+python3 -B paper/test_reported.py
+python3 -B paper/test_system.py
+python3 -B paper/test_plots.py
 python3 -B paper/plot.py 18 --system paper/figure17 --out target/figure18 --pptx-only
 ```
 
-To remeasure on Linux, prepare `target/table2` once as described in
-[Input contract](#input-contract). The benchmark reads the same ten
-`.bin` files as the other experiments. It verifies their sizes and SHA-256
-digests before timing. The C++ benchmark concatenates two copies of each
-sequence internally. Supply each input once.
+Omit `--pptx-only` to export PDF, EPS and PNG with the [plotting tools](#plotting).
+The [chart](charts.py) reads [means.csv](figure17/means.csv). The two time
+axes scale independently. Diagonal hatching shows I/O time, solid fill
+shows CPU time and the numbers above the bars give the totals.
+
+| Method | Ratio | Encode | Write I/O | Write | Read I/O | Decode | Read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 3.270 | 8.39 | 106.22 | 114.62 | 24.43 | 15.15 | 39.58 |
+| Prune-RMQ | 6.220 | 35.07 | 75.34 | 110.41 | 14.54 | 8.73 | 23.27 |
+
+All times are in ns/point. Each sequence has equal weight. The mean ratio
+increases by 90.21%. The extra encoding time offsets most of the write I/O
+saving. Mean write time falls by 3.67%, with slower writes on FS and MT.
+Mean read time falls by 41.21% and all ten sequences read faster.
+The percentages use the unrounded means.
+
+#### Encoding and byte accounting
+
+The [page codec](cpp/sprintz_page/page_codec.h) resets the delta predictor
+on each page of up to 1,024 values. Fixed packs eight residuals at a time.
+The [Prune-RMQ selector](cpp/page_pack_search.h) minimizes the unrounded
+bit cost over the possible sizes on each page. It takes the smallest
+minimizer on a tie. The driver checks the selected sizes and encoded length
+against exhaustive search before the write measurements.
+
+The experimental V3 stream starts each page with the two bytes `00 03`.
+Each pack contains a 16-bit residual count, an 8-bit width, a 64-bit
+predecessor and exactly `count * width` payload bits. The
+[bit writer](cpp/sprintz_page/page_bits.h) appends the next header
+immediately after the preceding payload, even within a byte. **Only the end
+of the page is padded to a byte boundary.** A page uses
+`2 + ceil(sum(88 + count * width) / 8)` bytes. A singleton uses a zero
+count and width and stores its value in the predecessor field.
+[PageByte tests](cpp/sprintz_page/page_tests.inc) check the wire bytes,
+page tails, invalid markers, padding and lossless reconstruction.
+
+Compression ratio is `8 * points / encoded_bytes`. The two-byte page
+markers and page-end padding count towards `encoded_bytes`. A final
+partial 4 KiB read counts as one device request. Its unused bytes do
+not increase the encoded length.
+
+#### Run the Linux experiment
+
+Prepare `target/table2` using the [input instructions](#input-contract).
+The runner verifies all lengths and hashes. Use a fresh output directory on
+an NVMe volume that supports direct I/O. Allow space for the encoded
+streams, temporary files and cache checks. Synchronous writes can take
+several hours. Choose available CPUs on the test machine.
 
 ```sh
 git init -q target/apache
@@ -537,57 +586,37 @@ python3 -B paper/system.py target/system/cpp/build/test/lib/TsFile_Test target/t
 python3 -B paper/plot.py 18 --system /path/to/new-nvme-output --out target/figure18-new --pptx-only
 ```
 
-Use available CPU IDs on your host. We pinned the write phase to CPU 51
-and the read phase to CPU 48. All writes finish before the read phase
-starts. Omit `--read-cpu` to use the same CPU for both. Use a fresh
-output directory on a dedicated NVMe volume. The run performs substantial
-synchronous I/O and needs space for the streams and cache-displacement
-files. The two TW input ranges require an additional 8,051,408,896 bytes
-on disk. The largest duplicated range contains 1,006,426,112 int64 values.
+The [build helper](cpp/build.py) checks the adapted source digests.
+With CMake 4, set `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the build environment for the bundled dependencies. To use a local GoogleTest release, add
+`--gtest-zip /path/to/googletest-release-1.12.1.zip` to the build command.
+We pinned writes to CPU 51 and reads to CPU 48. Omitting `--read-cpu`
+uses the write CPU for both phases.
 
-The build uses the Apache TsFile revision shown above. To use a local
-GoogleTest archive, pass `--gtest-zip /path/to/googletest-release-1.12.1.zip`
-to the build command. Otherwise CMake obtains the test dependency.
-The patch adapts the encoder, decoder and tests. The Python runner sets
-the benchmark options and runs the correctness checks.
+The [driver](system.py) finishes all writes before timing reads. Both
+phases use **4 KiB requests at queue depth one**. Each method runs **50
+times per sequence per phase**, with zero warmup. Each method runs first
+in 25 of the 50 rounds. This gives 1,000 writes and 1,000 independent
+reads. The checkpoint records execution order. The runner also checks
+the mode-specific records in `raw_samples.csv`.
 
-We measure byte-aligned Sprintz streams without TsFile container processing.
-Both methods reset the predictor every 1,024 inputs. A full page has 1,023
-residuals. Fixed uses **s = 8**. Prune-RMQ chooses one size per page,
-including the final partial page. Each pack has an 88-bit header and a
-byte-rounded payload. Each page also has a two-byte marker. The
-[byte-padded selector](cpp/page_pack_search.h) skips the two-pack rules
-for continuous packing. The benchmark checks the minimum byte cost against
-exhaustive search.
+- Writes use `O_SYNC`, per-request `fsync` and a final synchronization.
+  Write time is encoding plus write I/O. Each write includes a separate
+  read-back check outside the reported write time.
+- The read phase prepares each stream once outside the timer. Each trial
+  reads it once via sequential `O_DIRECT` and verifies lossless decoding.
+  Before the timer, the benchmark scans an unrelated 256 MiB file and evicts
+  the target from the OS page cache. It checks zero resident pages before
+  and after each read. The process storage counter must match
+  `4096 * ceil(encoded_bytes / 4096)`. All 1,000 direct reads in the reported
+  run matched. SSD caches remain uncontrolled. Read time is direct I/O plus
+  decoding.
 
-Both phases use 512-byte blocks at queue depth one. The write phase uses
-buffered `O_SYNC` writes with per-block and final synchronization. For
-reads, the benchmark prepares the streams outside the timed region and
-reads each stream once per sample with `O_DIRECT`. It checks the file's
-page-cache residency before and after each read and verifies storage
-bytes. Device caches are uncontrolled.
-
-The benchmark duplicates each input before encoding it. The Fixed stream
-for two copies of TW needs 4,452,446,918 bytes, exceeding the unsigned
-32-bit length field. The [driver](system.py) splits the original TW
-sequence into two consecutive ranges of 503,213,056 values (491,419 pages)
-each. It duplicates and measures each range separately with both methods.
-Other datasets each use one file. The split applies only to Figure 18.
-
-Each phase runs 50 rounds per file, with each method first in 25 rounds.
-The 11 files yield 2,200 file measurements. Each TW round sums both files'
-encoded bytes, point counts and times before computing ratios or times
-per point. The driver checks 512-byte read alignment separately for each
-file. After combining TW, the 2,000 sequence measurements cover ten
-datasets, two methods, two phases and 50 rounds. The driver computes
-sample standard deviations over the 50 paired rounds for TW.
-
-The reported ratio divides original bytes by stream bytes. Mean times give
-each dataset equal weight. Prune-RMQ increases the mean ratio from 3.270 to
-6.216. Mean write time falls from 515.08 to 370.11 ns/point (28.15%) and
-mean read time from 147.00 to 87.17 ns/point (40.70%). Write time rises
-slightly on MS, from 315.89 to 317.36 ns/point. Reads are faster on all ten
-datasets.
+The summary averages all 50 samples per operation and sequence, then
+averages the ten sequence means. The published directory retains its
+historical name `figure17`. It contains [20 per-sequence rows](figure17/per_sequence.csv),
+[20 stream sizes and request counts](figure17/stream-sizes.csv),
+[120 timing summaries with sample standard deviations](figure17/variation.csv)
+and [two method means](figure17/means.csv).
 
 ### Standalone C++ selector test
 

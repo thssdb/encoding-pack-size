@@ -7,14 +7,11 @@ We use 50 timed rounds per operation and give each dataset equal weight.
 
 ## Reproduce this revision
 
-The [verified experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/e551392439bb1af9761c5d9b54109f9c06d2b123)
-pins the programs, tests and summaries for all ten datasets. To reproduce
-that revision in a new checkout, run the following commands.
+Clone the main branch and record the revision used for the run.
 
 ```sh
 git clone --branch main https://github.com/thssdb/encoding-pack-size.git
 cd encoding-pack-size
-git checkout --detach e551392439bb1af9761c5d9b54109f9c06d2b123
 git rev-parse HEAD
 python3 -m venv .venv
 source .venv/bin/activate
@@ -72,7 +69,13 @@ The decoded int64 files occupy 11,803,833,888 bytes.
 | 14, 15 | Determination time and pruning by rule | [Time](paper/search/search.csv), [rates](paper/figure14/per_dataset.csv) |
 | 16 | Sprintz, ALP, LeCo, TS2Diff and NeaTS | [Layouts](paper/figure15/means.csv) |
 | 17 | FastLanes, SIMDComp and G-ALP | [Hardware guide](paper/hardware/README.md), [timings](paper/figure16/timings.csv) |
-| 18 | Sprintz in TsFile, including the two page-aligned ranges of TW | [Per-sequence results](paper/figure17/per_sequence.csv), [means](paper/figure17/means.csv) |
+| 18 | [Sprintz in TsFile](paper/README.md#figure-18) with single-copy inputs, page-end padding and 4 KiB I/O | [Per-sequence results](paper/figure17/per_sequence.csv), [means](paper/figure17/means.csv) |
+
+Figure 18 uses a single copy of each sequence. Both methods align only
+the end of each page to a byte boundary. We run 50 synchronous writes and
+50 independent direct reads per method and sequence, using 4 KiB requests
+at queue depth one. See the [Figure 18 guide](paper/README.md#figure-18)
+for the stream format, checks and reproduction commands.
 
 The figure numbers follow the paper. The original data directory names
 preserve existing links. [Correctness and timing variation](paper/README.md#correctness-and-timing-variation)
