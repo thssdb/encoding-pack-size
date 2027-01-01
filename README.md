@@ -7,11 +7,14 @@ We use 50 timed rounds per operation and give each dataset equal weight.
 
 ## Reproduce this revision
 
-Clone the main branch and record the revision used for the run.
+The [verified experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/e67e65939eadb5e51f374b3d52e849580af3df70)
+pins the programs, tests and summaries for all ten datasets. To reproduce
+that revision in a new checkout, run the following commands.
 
 ```sh
 git clone --branch main https://github.com/thssdb/encoding-pack-size.git
 cd encoding-pack-size
+git checkout --detach e67e65939eadb5e51f374b3d52e849580af3df70
 git rev-parse HEAD
 python3 -m venv .venv
 source .venv/bin/activate
