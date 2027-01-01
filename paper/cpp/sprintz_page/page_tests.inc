@@ -12,7 +12,7 @@ struct ReferenceWire {
             ++pos;
         }
     }
-    int page(const std::vector<int64_t>& values, int fixed) {
+    int page(const std::vector<int64_t>& values, int fixed, bool pow2 = false) {
         pos = 0;
         add(3, 16);
         int n = static_cast<int>(values.size()) - 1;
@@ -34,7 +34,7 @@ struct ReferenceWire {
         int s = fixed;
         if (!s) {
             int best = INT32_MAX;
-            for (int k = 1; k <= n; ++k) {
+            for (int k = 1; k <= n; k = pow2 ? 2*k : k+1) {
                 int cost = 0;
                 for (int i = 0; i < n; i += k) {
                     int end = std::min(i+k,n);
@@ -42,7 +42,7 @@ struct ReferenceWire {
                 }
                 if (cost < best) { s = k; best = cost; }
             }
-            EXPECT_EQ(storage::optimal::page_pack_search(widths,88,false,false), s);
+            EXPECT_EQ(storage::optimal::page_pack_search(widths,88,pow2,false), s);
         }
         for (int i = 0; i < n; i += s) {
             int end = std::min(i+s,n), w = width(i,end);
@@ -98,6 +98,45 @@ TEST(PageByte, MixedPagesAgainstReference) {
             ASSERT_FALSE(dec.has_remaining(src));
         }
     }
+}
+
+TEST(PageByte, PowerOfTwoCandidatesAndTail) {
+    // There are 1023 residuals on a full page. One full-width pack
+    // is available to unrestricted search, while Pow2 must use two.
+    std::vector<std::vector<int64_t>> pages{
+        std::vector<int64_t>(1024, 7), {12}, {-2147483648LL, 2147483647LL},
+        {1, 2, 3, 4, 5, 6, 7}, {10, 10, 9, 2048, 3, 1, 0, 0, 0, 1}};
+    std::mt19937 rng(314159);
+    for (int n : {3, 8, 9, 10, 257, 513, 1023, 1024}) {
+        std::vector<int64_t> row(n);
+        for (auto& value : row) value = int(rng() % 4096) - 2048;
+        pages.push_back(row);
+    }
+    common::ByteStream stream(41, common::MOD_ENCODER_OBJ);
+    SprintzPageEncoder enc(true, 8, "delta", 512, false, 1024, true, true);
+    ReferenceWire ref;
+    for (size_t i = 0; i < pages.size(); ++i) {
+        const int s = ref.page(pages[i], 0, true);
+        if (!i) { ASSERT_EQ(s, 512); }
+        for (int64_t x : pages[i]) ASSERT_EQ(enc.encode(x, stream), common::E_OK);
+        ASSERT_EQ(enc.flush(stream), common::E_OK);
+        ASSERT_EQ(stream.total_size(), ref.bytes.size());
+    }
+    char* wire = common::get_bytes_from_bytestream(stream);
+    ASSERT_NE(wire, nullptr);
+    EXPECT_EQ(std::memcmp(wire, ref.bytes.data(), ref.bytes.size()), 0);
+    free(wire);
+    SprintzPageDecoder decoder("delta", true);
+    for (const auto& row : pages) {
+        decoder.reset();
+        for (int64_t x : row) {
+            int64_t value;
+            ASSERT_EQ(decoder.read_int64(value, stream), common::E_OK);
+            ASSERT_EQ(value, x);
+        }
+        ASSERT_TRUE(decoder.page_finished());
+    }
+    ASSERT_FALSE(decoder.has_remaining(stream));
 }
 
 TEST(PageByte, RejectOldVersionAndBadPadding) {

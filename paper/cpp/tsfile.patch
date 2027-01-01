@@ -697,7 +697,7 @@ index 21dee85c..e505c4c2 100644
 +
 +}  // namespace
 diff --git a/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc b/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc
-index a1199a6e..dbb7de3b 100644
+index a1199a6e..7a12d055 100644
 --- a/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc
 +++ b/cpp/test/encoding/sprintz_packsize8_vs_optimal_benchmark_test.cc
 @@ -23,0 +24,2 @@
@@ -920,43 +920,51 @@ index a1199a6e..dbb7de3b 100644
 +
 +static bool read_whole_file(const std::string &path, std::vector<char> &out, bool direct = false) {
 +    if (direct) return read_direct_file(path, out, read_chunk_bytes());
-@@ -401 +579 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -395,0 +574,5 @@ static bool read_whole_file(const std::string &path, std::vector<char> &out) {
++static std::string layout_name(bool optimal, bool pow2) {
++    if (pow2) return "PrunePow2";
++    return optimal ? "OptimalPackSize" : "PackSize" + std::to_string(fixed_pack_size());
++}
++
+@@ -400,2 +583,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+-                                   int64_t iter_id) {
 -    const std::string mode = optimal_mode ? "OptimalPackSize" : "PackSize8";
-+    const std::string mode = optimal_mode ? "OptimalPackSize" : "PackSize" + std::to_string(fixed_pack_size());
-@@ -404,2 +582,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
++                                   int64_t iter_id, bool pow2 = false) {
++    const std::string mode = layout_name(optimal_mode, pow2);
+@@ -404,2 +587,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    SprintzOptInt64Encoder enc(/*use_optimal=*/optimal_mode,
 -                              /*fixed_pack_size=*/8,
 +    SprintzPageEncoder enc(/*use_optimal=*/optimal_mode,
 +                              fixed_pack_size(),
-@@ -408 +586 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -408 +591 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -                              /*enable_simd=*/sprintz_encode_simd_enabled());
-+                              sprintz_encode_simd_enabled(), max_pack_size(), paged());
-@@ -411,4 +589 @@ static Result run_once_one_dataset(const std::string &dataset_name,
++                              sprintz_encode_simd_enabled(), max_pack_size(), paged(), pow2);
+@@ -411,4 +594 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    for (auto v : data) {
 -        enc.encode(v, out);
 -    }
 -    enc.flush(out);
 +    encode_pages(enc, data, out);
-@@ -424,2 +599,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -424,2 +604,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    // Single whole-file I/O timing (as requested)
 -    // Per request (B): use unique filenames per repeat to reduce caching artifacts.
 +    // Time the full sequence, including the final synchronization.
 +    // Each round writes a fresh stream.
-@@ -428 +603 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -428 +608 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -                           (optimal_mode ? "_optimal_" : "_pack8_") +
 +                           "_" + mode + "_" +
-@@ -432 +607,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -432 +612,2 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    bool w_ok = write_whole_file(out_path, encoded_buf, encoded_size);
 +    WriteStages stages;
 +    bool w_ok = write_whole_file(out_path, encoded_buf, encoded_size, stages);
-@@ -439,0 +616,3 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -439,0 +621,3 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 +    if (evict_read_cache_enabled()) {
 +        EXPECT_TRUE(evict_and_verify_file_cache(out_path));
 +    }
-@@ -462 +641 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -462 +646 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    SprintzOptInt64Decoder dec("delta", sprintz_decode_simd_enabled());
 +    SprintzPageDecoder dec("delta", sprintz_decode_simd_enabled());
-@@ -467,6 +646 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -467,6 +651 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    for (size_t i = 0; i < data.size(); i++) {
 -        int64_t v;
 -        int ret = dec.read_int64(v, in_stream);
@@ -964,10 +972,10 @@ index a1199a6e..dbb7de3b 100644
 -        decoded.push_back(v);
 -    }
 +    decode_pages(dec, data.size(), in_stream, decoded);
-@@ -480 +654 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -480 +659 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -    // Per request: delete generated file immediately to avoid disk bloat.
 +    // Release the temporary stream after the round trip.
-@@ -492 +666,135 @@ static Result run_once_one_dataset(const std::string &dataset_name,
+@@ -492 +671,73 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 -                  read_decode_ns};
 +                  read_decode_ns,
 +                  read_pass, stages, 0};
@@ -982,12 +990,11 @@ index a1199a6e..dbb7de3b 100644
 +static PreparedReadStream prepare_read_stream(const std::string &name,
 +                                             const std::vector<int64_t> &data,
 +                                             bool optimal,
-+                                             const std::string &directory) {
-+    const std::string mode = optimal ? "OptimalPackSize" :
-+        "PackSize" + std::to_string(fixed_pack_size());
++                                             const std::string &directory, bool pow2 = false) {
++    const std::string mode = layout_name(optimal, pow2);
 +    common::ByteStream stream(1024, common::MOD_ENCODER_OBJ);
 +    SprintzPageEncoder encoder(optimal, fixed_pack_size(), "delta", 512,
-+                                  sprintz_encode_simd_enabled(), max_pack_size(), paged());
++                                  sprintz_encode_simd_enabled(), max_pack_size(), paged(), pow2);
 +    encode_pages(encoder, data, stream);
 +    const uint32_t size = stream.total_size();
 +    char *buffer = common::get_bytes_from_bytestream(stream);
@@ -1043,8 +1050,7 @@ index a1199a6e..dbb7de3b 100644
 +    const int64_t cpu_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(cpu_end - cpu_start).count();
 +    return Result{name, prepared.mode, static_cast<int64_t>(data.size()), prepared.encoded_size,
 +                  0, 0, io_ns, cpu_ns, 1, WriteStages{}, storage_bytes};
-+}
-+
+@@ -494,0 +746,62 @@ static Result run_once_one_dataset(const std::string &dataset_name,
 +#ifdef __linux__
 +TEST(SprintzPackSize8VsOptimal, FileCacheEvictionAndAccounting) {
 +    char path[] = "./tsfile-cache-check-XXXXXX";
@@ -1104,46 +1110,47 @@ index a1199a6e..dbb7de3b 100644
 +        EXPECT_TRUE(evict_and_verify_file_cache(path, false));
 +        EXPECT_EQ(unlink(path), 0);
 +    }
-@@ -493,0 +802 @@ static Result run_once_one_dataset(const std::string &dataset_name,
++}
 +#endif
-@@ -500,0 +810,3 @@ static Result avg_results(const std::vector<Result> &rs) {
++
+@@ -500,0 +814,3 @@ static Result avg_results(const std::vector<Result> &rs) {
 +    out.read_passes = 0;
 +    out.stages = WriteStages{};
 +    out.storage_read_bytes = 0;
-@@ -506,0 +819,6 @@ static Result avg_results(const std::vector<Result> &rs) {
+@@ -506,0 +823,6 @@ static Result avg_results(const std::vector<Result> &rs) {
 +        out.read_passes += r.read_passes;
 +        out.storage_read_bytes += r.storage_read_bytes;
 +        out.stages.open_ns += r.stages.open_ns;
 +        out.stages.write_ns += r.stages.write_ns;
 +        out.stages.sync_ns += r.stages.sync_ns;
 +        out.stages.close_ns += r.stages.close_ns;
-@@ -512,0 +831,6 @@ static Result avg_results(const std::vector<Result> &rs) {
+@@ -512,0 +835,6 @@ static Result avg_results(const std::vector<Result> &rs) {
 +    out.read_passes /= n;
 +    out.storage_read_bytes /= n;
 +    out.stages.open_ns /= n;
 +    out.stages.write_ns /= n;
 +    out.stages.sync_ns /= n;
 +    out.stages.close_ns /= n;
-@@ -525 +849,2 @@ static void append_csv(const std::string &path, const std::vector<Result> &rows)
+@@ -525 +853,2 @@ static void append_csv(const std::string &path, const std::vector<Result> &rows)
 -               "Read Time (ns),Read IO (ns),Read Decode (ns),Points,Compression Ratio\n";
 +               "Read Time (ns),Read IO (ns),Read Decode (ns),Points,Compression Ratio,Read Passes,"
 +               "Write Open (ns),Write Syscall (ns),Write Sync (ns),Write Close (ns),Storage Read (bytes)\n";
-@@ -534 +859,3 @@ static void append_csv(const std::string &path, const std::vector<Result> &rows)
+@@ -534 +863,3 @@ static void append_csv(const std::string &path, const std::vector<Result> &rows)
 -            << "," << r.read_decode_ns << "," << r.points << "," << ratio << "\n";
 +            << "," << r.read_decode_ns << "," << r.points << "," << ratio << "," << r.read_passes
 +            << "," << r.stages.open_ns << "," << r.stages.write_ns << "," << r.stages.sync_ns
 +            << "," << r.stages.close_ns << "," << r.storage_read_bytes << "\n";
-@@ -539,2 +866,4 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -539,2 +870,4 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -    // Match Java test data directory (adjust if needed).
 -    const std::string directory =
 +    // The Python runner supplies fresh measurement directories.
 +    const char *input_env = std::getenv("TSFILE_BENCHMARK_DATA_DIR");
 +    const char *output_env = std::getenv("TSFILE_BENCHMARK_OUTPUT_DIR");
 +    const std::string directory = input_env ? input_env :
-@@ -542 +871 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -542 +875 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -    const std::string output_dir =
 +    const std::string output_dir = output_env ? output_env :
-@@ -557 +886,8 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -557 +890,10 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -    const int dataset_repeat = 100;  // expand each dataset by 100x, as requested
 +    const int dataset_repeat = std::max(1, getenv_int_default("TSFILE_BENCHMARK_DATA_REPEAT", 1));
 +    ASSERT_EQ(dataset_repeat, 1);
@@ -1153,20 +1160,22 @@ index a1199a6e..dbb7de3b 100644
 +    ASSERT_EQ(write_fsync_chunk_bytes(), 4096u);
 +    ASSERT_EQ(read_chunk_bytes(), 4096u);
 +    const bool read_only = getenv_int_default("TSFILE_BENCHMARK_READ_ONLY", 0) != 0;
-@@ -574 +910 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
++    const bool pow2 = getenv_int_default("TSFILE_BENCHMARK_POW2_ONLY", 0) != 0;
++    if (pow2) { ASSERT_EQ(warmup_repeats, 0); }
+@@ -574 +916 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -        if (!ends_with(name, ".csv")) continue;
 +        if (!ends_with(name, ".csv") && !ends_with(name, ".bin")) continue;
-@@ -578,0 +915,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -578,0 +921,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 +        const int max_values = getenv_int_default("TSFILE_BENCHMARK_MAX_VALUES", 0);
 +        if (max_values && data.size() > static_cast<size_t>(max_values)) data.resize(max_values);
-@@ -579,0 +918,5 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -579,0 +924 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 +        ASSERT_LT(data.size(), static_cast<size_t>(INT32_MAX));
-+
+@@ -581 +926,54 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+-        std::cout << "[benchmark] dataset=" << name << " points=" << (long long)data.size() << std::endl;
 +        std::cout << "[benchmark] dataset=" << name << " points=" << (long long)data.size()
 +                  << " repeat=" << dataset_repeat << " io_block_bytes=" << write_fsync_chunk_bytes()
 +                  << std::endl;
-@@ -581 +924,50 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
--        std::cout << "[benchmark] dataset=" << name << " points=" << (long long)data.size() << std::endl;
++
 +        if (!read_only) {
 +            uint64_t expected_bytes = 0;
 +            for (size_t base = 0; base < data.size(); base += page_capacity()) {
@@ -1193,7 +1202,7 @@ index a1199a6e..dbb7de3b 100644
 +                }
 +                int expected = 1;
 +                int64_t minimum = INT64_MAX;
-+                for (int s = 1; s <= limit; ++s) {
++                for (int s = 1; s <= limit; s = pow2 ? 2*s : s+1) {
 +                    int64_t cost = ((static_cast<int64_t>(n) + s - 1) / s) * overhead;
 +                    for (int l = 0; l < n; l += s) {
 +                        int end = std::min(l + s, n);
@@ -1204,7 +1213,7 @@ index a1199a6e..dbb7de3b 100644
 +                    }
 +                    if (cost < minimum) { minimum = cost; expected = s; }
 +                }
-+                int actual = storage::optimal::page_pack_search(rmq[0], overhead, false, false, limit);
++                int actual = storage::optimal::page_pack_search(rmq[0], overhead, pow2, false, limit);
 +                ASSERT_EQ(actual, expected);
 +                expected_bytes += 2 + (minimum + 7) / 8;
 +            }
@@ -1212,67 +1221,85 @@ index a1199a6e..dbb7de3b 100644
 +            ASSERT_LE(expected_bytes, static_cast<uint64_t>(UINT32_MAX));
 +            if (paged()) {
 +                common::ByteStream wire(1024, common::MOD_ENCODER_OBJ);
-+                SprintzPageEncoder opt(true, fixed_pack_size(), "delta", 512, false, max_pack_size(), true);
++                SprintzPageEncoder opt(true, fixed_pack_size(), "delta", 512, false, max_pack_size(), true, pow2);
 +                encode_pages(opt, data, wire);
 +                ASSERT_EQ(expected_bytes, wire.total_size());
 +            }
 +        }
-@@ -586,2 +978,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -586,2 +984,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -            SprintzOptInt64Encoder enc(/*use_optimal=*/true,
 -                                      /*fixed_pack_size=*/8,
 +            SprintzPageEncoder enc(/*use_optimal=*/true,
 +                                      fixed_pack_size(),
-@@ -590,5 +982,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -590,5 +988,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -                                      /*enable_simd=*/sprintz_encode_simd_enabled());
 -            for (auto v : data) {
 -                enc.encode(v, out);
 -            }
 -            enc.flush(out);
-+                                      sprintz_encode_simd_enabled(), max_pack_size(), paged());
++                                      sprintz_encode_simd_enabled(), max_pack_size(), paged(), pow2);
 +            encode_pages(enc, data, out);
-@@ -599,0 +989,12 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -599,0 +995,30 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 +        std::vector<PreparedReadStream> prepared;
 +        if (read_only) {
 +            std::cout << "[read-only] prepare_untimed=1 read_passes=1 io_block_bytes="
 +                      << read_chunk_bytes() << std::endl;
-+            prepared.push_back(prepare_read_stream(name, data, false, output_dir));
-+            prepared.push_back(prepare_read_stream(name, data, true, output_dir));
++            if (!pow2) prepared.push_back(prepare_read_stream(name, data, false, output_dir));
++            prepared.push_back(prepare_read_stream(name, data, true, output_dir, pow2));
++        }
++        if (pow2) {
++            // This method was measured in its own write and read phases.
++            std::vector<Result> samples;
++            samples.reserve(2 * measure_repeats);
++            for (int m = 0; m < 2 * measure_repeats; ++m) {
++                std::cout << "[measure] PrunePow2 dataset=" << name << " iter=" << m << std::endl;
++                samples.push_back(read_only
++                    ? run_once_prepared_read(name, data, prepared.front(), output_dir)
++                    : run_once_one_dataset(name, data, true, output_dir, m, true));
++                if (HasFailure()) return;
++                append_csv(output_dir + "/checkpoint.csv", {samples.back()});
++            }
++            append_csv(output_dir + "/raw_samples.csv", samples);
++            append_csv(csv_path, {avg_results(samples)});
++            ++datasets_done;
++            if (dataset_limit > 0 && datasets_done >= dataset_limit) break;
++            continue;
 +        }
 +        auto sample = [&](bool optimal, int64_t iteration) {
 +            if (read_only) return run_once_prepared_read(name, data, prepared[optimal], output_dir);
 +            return run_once_one_dataset(name, data, optimal, output_dir, iteration);
 +        };
 +
-@@ -603 +1004 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -603 +1028 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -            (void)run_once_one_dataset(name, data, /*optimal=*/false, output_dir, w);
 +            (void)sample(false, w);
-@@ -605 +1006 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -605 +1030 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -            (void)run_once_one_dataset(name, data, /*optimal=*/true, output_dir, w);
 +            (void)sample(true, w);
-@@ -609 +1010 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -609 +1034 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -            (void)run_once_one_dataset(name, data, /*optimal=*/true, output_dir, w + warmup_repeats);
 +            (void)sample(true, w + warmup_repeats);
-@@ -611 +1012 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -611 +1036 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -            (void)run_once_one_dataset(name, data, /*optimal=*/false, output_dir, w + warmup_repeats);
 +            (void)sample(false, w + warmup_repeats);
-@@ -623 +1024,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -623 +1048,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -                run_once_one_dataset(name, data, /*optimal=*/false, output_dir, iter_id));
 +                sample(false, iter_id));
 +            append_csv(output_dir + "/checkpoint.csv", {pack8_samples.back()});
-@@ -626 +1028,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -626 +1052,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -                run_once_one_dataset(name, data, /*optimal=*/true, output_dir, iter_id));
 +                sample(true, iter_id));
 +            append_csv(output_dir + "/checkpoint.csv", {opt_samples.back()});
-@@ -632 +1035,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -632 +1059,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -                run_once_one_dataset(name, data, /*optimal=*/true, output_dir, iter_id));
 +                sample(true, iter_id));
 +            append_csv(output_dir + "/checkpoint.csv", {opt_samples.back()});
-@@ -635 +1039,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -635 +1063,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 -                run_once_one_dataset(name, data, /*optimal=*/false, output_dir, iter_id));
 +                sample(false, iter_id));
 +            append_csv(output_dir + "/checkpoint.csv", {pack8_samples.back()});
-@@ -639,0 +1045,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -639,0 +1069,2 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 +        append_csv(output_dir + "/raw_samples.csv", pack8_samples);
 +        append_csv(output_dir + "/raw_samples.csv", opt_samples);
-@@ -651,0 +1059 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
+@@ -651,0 +1083 @@ TEST(SprintzPackSize8VsOptimal, CsvBenchmarkFairOrder) {
 +#include "page_tests.inc"

@@ -47,7 +47,7 @@ runs the BP sweep and the six search variants. Its timings are for testing only.
 | 15 | sweep: [per_dataset.csv](sweep/per_dataset.csv) | Pruning rates by rule for Prune-RMQ and Prune-Pow2 at capacity 1024 |
 | 16 | layouts: [per_dataset.csv](figure15/per_dataset.csv), [means.csv](figure15/means.csv) | Fixed and two searches within Sprintz, ALP, LeCo, TS2Diff and NeaTS |
 | 17 | simd: [per_dataset.csv](figure16/per_dataset.csv), [timings.csv](figure16/timings.csv) | FastLanes, SIMDComp and G-ALP on all ten complete sequences |
-| 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | Sprintz with page-end padding, 4 KiB synchronous writes and direct reads |
+| 18 | system: [per_sequence.csv](figure17/per_sequence.csv), [means.csv](figure17/means.csv) | [Sprintz with Fixed, Prune-Pow2 and Prune-RMQ](figure17/system_compare.png), 4 KiB synchronous writes and direct reads |
 
 Figure numbers follow the current paper. The data directories for the
 pruning breakdown, layouts, SIMD and TsFile retain their original names
@@ -229,7 +229,7 @@ Each timed experiment produces a `variation.csv` file with the following coverag
 | 14 | [Six determination methods](search/variation.csv) | 60 |
 | 16 | [Five codecs and three layouts](figure15/variation.csv) | 300 |
 | 17 | [CPU compression, search replay, remaining compression, CPU decoding and G-ALP CUDA decoding](figure16/variation.csv) | 520 |
-| 18 | [TsFile writes, reads and their components](figure17/variation.csv) | 120 |
+| 18 | [TsFile writes, reads and their components](figure17/variation.csv) | 180 |
 
 Each row contains the arithmetic mean and sample standard deviation (divisor
 49) of 50 complete round times in ns/point for one dataset, capacity,
@@ -514,7 +514,7 @@ between the host and an NVIDIA A100.
 
 ### Figure 18
 
-Figure 18 compares Sprintz with Fixed (`s = 8`) and Prune-RMQ. Each method
+[Figure 18](figure17/system_compare.png) compares Sprintz with Fixed (`s = 8`), Prune-Pow2 and Prune-RMQ. Each method
 processes **one copy** of each complete [Table 2 sequence](table2.csv),
 including TW as one input of 1,006,426,112 integers. The ten inputs total
 1,475,479,236 integers. We measure the Sprintz streams separately from
@@ -537,22 +537,32 @@ shows CPU time and the numbers above the bars give the totals.
 | Method | Ratio | Encode | Write I/O | Write | Read I/O | Decode | Read |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fixed | 3.270 | 8.39 | 106.22 | 114.62 | 24.43 | 15.15 | 39.58 |
+| Prune-Pow2 | 6.114 | 13.86 | 61.46 | 75.32 | 14.80 | 10.09 | 24.90 |
 | Prune-RMQ | 6.220 | 35.07 | 75.34 | 110.41 | 14.54 | 8.73 | 23.27 |
 
-All times are in ns/point. Each sequence has equal weight. The mean ratio
-increases by 90.21%. The extra encoding time offsets most of the write I/O
-saving. Mean write time falls by 3.67%, with slower writes on FS and MT.
-Mean read time falls by 41.21% and all ten sequences read faster.
-The percentages use the unrounded means.
+All times are in ns/point. The percentages below compare unrounded
+means with Fixed and give each sequence equal weight.
+
+- Prune-Pow2 raises the mean ratio by 86.96% and reduces mean write and
+  read times by 34.29% and 37.10%. Only ON takes longer to write.
+- Prune-RMQ raises the mean ratio by 90.21% and reduces mean write and
+  read times by 3.67% and 41.21%. Encoding offsets most of the reduction
+  in write I/O. Writes take longer on FS and MT.
+- Both searches reduce read time on every sequence. Prune-Pow2 has the
+  lowest mean write time. Prune-RMQ has the highest mean ratio and the
+  lowest mean read time.
 
 #### Encoding and byte accounting
 
 The [page codec](cpp/sprintz_page/page_codec.h) resets the delta predictor
 on each page of up to 1,024 values. Fixed packs eight residuals at a time.
-The [Prune-RMQ selector](cpp/page_pack_search.h) minimizes the unrounded
-bit cost over the possible sizes on each page. It takes the smallest
-minimizer on a tie. The driver checks the selected sizes and encoded length
-against exhaustive search before the write measurements.
+The [pack size search](cpp/page_pack_search.h) minimizes bit cost before
+page-end padding. For `r` residuals, Prune-RMQ searches sizes 1 through
+`r`. Prune-Pow2 searches only powers of two up to `r` and omits the RMQ
+table. On a full page, `r = 1023` and the largest power of two is 512.
+Both searches choose the smallest minimizer in their respective candidate
+sets. Before timing writes, the driver checks the selected sizes and
+encoded length against exhaustive search over the same set.
 
 The experimental V3 stream starts each page with the two bytes `00 03`.
 Each pack contains a 16-bit residual count, an 8-bit width, a 64-bit
@@ -592,12 +602,27 @@ With CMake 4, set `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the build environment fo
 We pinned writes to CPU 51 and reads to CPU 48. Omitting `--read-cpu`
 uses the write CPU for both phases.
 
-The [driver](system.py) finishes all writes before timing reads. Both
-phases use **4 KiB requests at queue depth one**. Each method runs **50
-times per sequence per phase**, with zero warmup. Each method runs first
-in 25 of the 50 rounds. This gives 1,000 writes and 1,000 independent
-reads. The checkpoint records execution order. The runner also checks
-the mode-specific records in `raw_samples.csv`.
+The [driver](system.py) uses **4 KiB requests at queue depth one**.
+It runs **50 rounds per method, sequence and phase** with no warmup.
+Fixed and Prune-RMQ each run first in 25 rounds. Prune-Pow2 runs in a
+separate pass with the same settings. Within each pass, all writes finish
+before the direct reads begin. The three methods yield 1,500 timed writes
+and 1,500 independent reads. The driver checks the order in `checkpoint.csv`
+and the corresponding records in `raw_samples.csv`. System load can vary
+between passes. The timings are not matched three-way observations.
+
+To collect only the Prune-Pow2 measurements, use the following command
+with a new output directory. This option takes the Fixed and Prune-RMQ
+rows from the bundled tables. It writes the combined summaries to the
+new directory and leaves the published tables intact. Use the default
+command above to measure all three methods on your machine.
+
+```sh
+python3 -B paper/system.py target/system/cpp/build/test/lib/TsFile_Test target/table2 /path/to/new-pow2-output --cpu 51 --read-cpu 48 --pow2-only
+python3 -B paper/plot.py 18 --system /path/to/new-pow2-output --out target/figure18-pow2 --pptx-only
+```
+
+#### Timing and validation
 
 - Writes use `O_SYNC`, per-request `fsync` and a final synchronization.
   Write time is encoding plus write I/O. Each write includes a separate
@@ -607,16 +632,16 @@ the mode-specific records in `raw_samples.csv`.
   Before the timer, the benchmark scans an unrelated 256 MiB file and evicts
   the target from the OS page cache. It checks zero resident pages before
   and after each read. The process storage counter must match
-  `4096 * ceil(encoded_bytes / 4096)`. All 1,000 direct reads in the reported
+  `4096 * ceil(encoded_bytes / 4096)`. All 1,500 direct reads in the reported
   run matched. SSD caches remain uncontrolled. Read time is direct I/O plus
   decoding.
 
 The summary averages all 50 samples per operation and sequence, then
 averages the ten sequence means. The published directory retains its
-historical name `figure17`. It contains [20 per-sequence rows](figure17/per_sequence.csv),
-[20 stream sizes and request counts](figure17/stream-sizes.csv),
-[120 timing summaries with sample standard deviations](figure17/variation.csv)
-and [two method means](figure17/means.csv).
+historical name `figure17`. It contains [30 per-sequence rows](figure17/per_sequence.csv),
+[30 stream sizes and request counts](figure17/stream-sizes.csv),
+[180 timing summaries with sample standard deviations](figure17/variation.csv)
+and [three method means](figure17/means.csv).
 
 ### Standalone C++ selector test
 

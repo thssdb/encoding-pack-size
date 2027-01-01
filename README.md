@@ -7,14 +7,12 @@ We use 50 timed rounds per operation and give each dataset equal weight.
 
 ## Reproduce this revision
 
-The [verified experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/e67e65939eadb5e51f374b3d52e849580af3df70)
-pins the programs, tests and summaries for all ten datasets. To reproduce
-that revision in a new checkout, run the following commands.
+To reproduce the current experiment snapshot in a new checkout, run the
+following commands.
 
 ```sh
 git clone --branch main https://github.com/thssdb/encoding-pack-size.git
 cd encoding-pack-size
-git checkout --detach e67e65939eadb5e51f374b3d52e849580af3df70
 git rev-parse HEAD
 python3 -m venv .venv
 source .venv/bin/activate
@@ -72,13 +70,21 @@ The decoded int64 files occupy 11,803,833,888 bytes.
 | 14, 15 | Determination time and pruning by rule | [Time](paper/search/search.csv), [rates](paper/figure14/per_dataset.csv) |
 | 16 | Sprintz, ALP, LeCo, TS2Diff and NeaTS | [Layouts](paper/figure15/means.csv) |
 | 17 | FastLanes, SIMDComp and G-ALP | [Hardware guide](paper/hardware/README.md), [timings](paper/figure16/timings.csv) |
-| 18 | [Sprintz in TsFile](paper/README.md#figure-18) with single-copy inputs, page-end padding and 4 KiB I/O | [Per-sequence results](paper/figure17/per_sequence.csv), [means](paper/figure17/means.csv) |
+| 18 | [Sprintz in TsFile](paper/README.md#figure-18) with Fixed, Prune-Pow2 and Prune-RMQ | [Per-sequence results](paper/figure17/per_sequence.csv), [means](paper/figure17/means.csv) |
 
-Figure 18 uses a single copy of each sequence. Both methods align only
-the end of each page to a byte boundary. We run 50 synchronous writes and
-50 independent direct reads per method and sequence, using 4 KiB requests
-at queue depth one. See the [Figure 18 guide](paper/README.md#figure-18)
-for the stream format, checks and reproduction commands.
+### Figure 18. Sprintz in TsFile
+
+![Compression ratio, write time and read time for three Sprintz layouts](paper/figure17/system_compare.png)
+
+Each method processes one copy of each sequence and pads only the end of
+each page to a byte boundary. We measure 50 synchronous writes and 50
+direct reads per method and sequence with 4 KiB requests at queue depth one.
+
+Prune-Pow2 has the lowest mean write time (75.32 ns/point), down 34.29%
+from Fixed (`s = 8`). Prune-RMQ has the highest mean compression ratio
+(6.220) and the lowest mean read time (23.27 ns/point). The
+[reproduction guide](paper/README.md#figure-18) covers both the full run
+and the `--pow2-only` option, which reuses the published baseline results.
 
 The figure numbers follow the paper. The original data directory names
 preserve existing links. [Correctness and timing variation](paper/README.md#correctness-and-timing-variation)

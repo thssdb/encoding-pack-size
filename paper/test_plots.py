@@ -120,7 +120,7 @@ def fixtures(root, transforms=("BP",)):
                 read_io_ns_per_point=50,
                 read_ns_per_point=60,
             )
-            for m in ("Fixed", "Prune-RMQ")
+            for m in ("Fixed", "Prune-Pow2", "Prune-RMQ")
         ],
     )
 
@@ -135,17 +135,20 @@ class TimingTests(unittest.TestCase):
             (folder / "MS.bin").write_bytes(bytes(8 * inputs.EXPECTED["MS"][0]))
             with self.assertRaisesRegex(ValueError, "Input mismatch"):
                 system.table_counts(folder)
-        self.assertEqual(system.MODES, {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"})
+        self.assertEqual(system.MODES, {"PackSize8": "Fixed", "PrunePow2": "Prune-Pow2",
+                                        "OptimalPackSize": "Prune-RMQ"})
 
     def test_figure18_table2_means_and_labels(self):
         folder = Path(__file__).parent / "figure17"
         rows = read(folder / "per_sequence.csv")
         totals = read(folder / "means.csv")
-        self.assertCountEqual([r["method"] for r in totals], ["Fixed", "Prune-RMQ"])
-        self.assertEqual(len(rows), 2 * len(TABLE))
+        self.assertEqual([r["method"] for r in totals], ["Fixed", "Prune-Pow2", "Prune-RMQ"])
+        self.assertEqual(len(rows), 3 * len(TABLE))
         shapes = charts.system(folder).slides[0].shapes
         labels = [s.text for s in shapes if s.has_text_frame]
-        self.assertEqual(labels.count("(s = 8)"), 3)
+        for text in ("Fixed", "(s = 8)", "Pow2", "RMQ"):
+            self.assertEqual(labels.count(text), 3)
+        self.assertEqual(labels.count("Prune-"), 6)
         for total in totals:
             group = [r for r in rows if r["method"] == total["method"]]
             self.assertCountEqual([r["dataset"] for r in group], TABLE)
@@ -159,12 +162,19 @@ class TimingTests(unittest.TestCase):
         folder = Path(__file__).parent / "figure17"
         shapes = charts.system(folder).slides[0].shapes
         data = read(folder / "means.csv")
+        names = {r["method"] + " ratio" for r in data}
+        ratios = sorted((s for s in shapes if s.name in names), key=lambda s: s.left.pt)
+        self.assertEqual(len(ratios), 3)
+        for bar, row in zip(ratios, data):
+            self.assertEqual(bar.name, row["method"] + " ratio")
+            self.assertAlmostEqual(bar.height.pt / drawing.SCALE, float(row["ratio"]) * 61 / 8, places=4)
         for op, cpu, limit in (("write", "encode", 160), ("read", "decode", 60)):
             for name, metric in [(op, cpu), (op + "_io", op + "_io")]:
-                bars = sorted((s for s in shapes if s.name == name + "_ns_per_point"),
+                bars = sorted((s for s in shapes if s.name.endswith(" " + name + "_ns_per_point")),
                               key=lambda s: s.left.pt)
-                self.assertEqual(len(bars), 2)
+                self.assertEqual(len(bars), 3)
                 for bar, row in zip(bars, data):
+                    self.assertEqual(bar.name, row["method"] + " " + name + "_ns_per_point")
                     height = float(row[metric + "_ns_per_point"]) * 61 / limit
                     self.assertAlmostEqual(bar.height.pt / drawing.SCALE, height, places=4)
 

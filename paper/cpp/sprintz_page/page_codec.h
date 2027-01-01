@@ -61,9 +61,11 @@ class SprintzPageEncoder final : public Encoder {
                                    const std::string &predict_method = "delta",
                                    int optimal_chunk_min_size = 1024,
                                    bool enable_simd = false,
-                                   int max_pack_size = 1024, bool page_byte_search = true)
+                                   int max_pack_size = 1024, bool page_byte_search = true,
+                                   bool pow2_only = false)
         : use_optimal_(use_optimal_pack_size),
           page_byte_search_(page_byte_search),
+          pow2_only_(pow2_only),
           max_pack_size_(std::max(1, std::min(1024, max_pack_size))),
           fixed_pack_size_(std::max(1, std::min(max_pack_size_, fixed_pack_size))),
           predict_method_(predict_method),
@@ -207,7 +209,7 @@ class SprintzPageEncoder final : public Encoder {
                 }
                 const int overhead = max_pack_size_ > 32 ? 88 : 80;
                 pack_size = page_byte_search_
-                    ? optimal::page_pack_search(delta_widths_, overhead, false, false, max_pack_size_)
+                    ? optimal::page_pack_search(delta_widths_, overhead, pow2_only_, false, max_pack_size_)
                     : optimal::bp_prune_rmq(delta_widths_, rlen, max_pack_size_, overhead);
             }
         } else {
@@ -327,6 +329,7 @@ class SprintzPageEncoder final : public Encoder {
    private:
     bool use_optimal_;
     bool page_byte_search_;
+    bool pow2_only_;
     int max_pack_size_;
     int fixed_pack_size_;
     std::string predict_method_;

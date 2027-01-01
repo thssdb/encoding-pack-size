@@ -171,14 +171,14 @@ class ReportedTests(unittest.TestCase):
                 self.assertEqual(float(row["search_replay_ns"]), 0)
             self.close(row["cpu_compression_total_ns"],
                        float(row["search_replay_ns"]) + float(row["compression_excluding_search_ns"]), (ds, codec, policy))
-        tsfile = self.mean_table("figure17", ("method",), (("Fixed", "Prune-RMQ"),), detail="per_sequence")
+        tsfile = self.mean_table("figure17", ("method",), (("Fixed", *ADAPTIVE),), detail="per_sequence")
         for key, row in tsfile.items():
             for total, operation in (("read", "decode"), ("write", "encode")):
                 self.close(row[f"{total}_ns_per_point"], float(row[f"{operation}_ns_per_point"])
                            + float(row[f"{total}_io_ns_per_point"]), (key, total))
 
     def test_figure18_single_copy_streams(self):
-        methods = ("Fixed", "Prune-RMQ")
+        methods = ("Fixed", *ADAPTIVE)
         data = self.grid("figure17/per_sequence.csv", ("dataset", "method"), TABLE, methods)
         sizes = self.grid("figure17/stream-sizes.csv", ("dataset", "method"), TABLE, methods)
         points = {row["dataset"]: int(row["points"]) for row in read(ROOT / "table2.csv")}
@@ -188,15 +188,21 @@ class ReportedTests(unittest.TestCase):
             self.assertEqual(int(row["requests_per_pass"]), (size + 4095) // 4096)
             self.close(row["compression_ratio"], 8 * n / size, (ds, method))
             self.close(data[ds, method]["ratio"], 8 * n / size, (ds, method))
-        for op, slower in (("write", {"FS", "MT"}), ("read", set())):
-            field = op + "_ns_per_point"
-            self.assertEqual({ds for ds in TABLE if float(data[ds, "Prune-RMQ"][field])
-                              > float(data[ds, "Fixed"][field])}, slower)
+        for ds in TABLE:
+            fixed, pow2, rmq = (int(sizes[ds, method]["encoded_bytes"]) for method in methods)
+            self.assertGreaterEqual(fixed, pow2)
+            self.assertGreaterEqual(pow2, rmq)
+        for method, slower in (("Prune-Pow2", {"ON"}), ("Prune-RMQ", {"FS", "MT"})):
+            self.assertEqual({ds for ds in TABLE if float(data[ds, method]["write_ns_per_point"])
+                              > float(data[ds, "Fixed"]["write_ns_per_point"])}, slower)
+            for ds in TABLE:
+                self.assertLess(float(data[ds, method]["read_ns_per_point"]),
+                                float(data[ds, "Fixed"]["read_ns_per_point"]))
 
     def test_integration_variation(self):
         for group, keys, n in (("figure15", ("dataset", "codec", "method"), 300),
                                ("figure16", ("dataset", "codec", "policy", "backend"), 520),
-                               ("figure17", ("dataset", "method"), 120)):
+                               ("figure17", ("dataset", "method"), 180)):
             hardware = group == "figure16"
             filename = "per_sequence.csv" if group == "figure17" else "per_dataset.csv"
             suffix = "_ns" if hardware else "_ns_per_point"

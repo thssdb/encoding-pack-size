@@ -788,7 +788,7 @@ def layouts_figure(folder):
 
 
 def system(folder):
-    methods = ("Fixed", "Prune-RMQ")
+    methods = ("Fixed", "Prune-Pow2", "Prune-RMQ")
     data = indexed(read(folder / "means.csv"), ("method",), methods)
     fields = (
         "ratio",
@@ -811,22 +811,22 @@ def system(folder):
                 ),
                 "Inconsistent CPU and I/O times",
             )
-    deck = new(261, 108)
+    deck = new(277, 108)
     for j, text in enumerate(["CPU time", "I/O time"]):
-        x = 74 + j * 61
+        x = 82 + j * 61
         rect(x, 3, 14, 6, "#FFFFFF", text, 1 if j else None)
         label(x + 32, 6, text, size=FONT, w=34)
-    top, h, width = 25, 61, 58
+    top, h, width = 25, 61, 65
     bottom = top + h
     for j, title in enumerate(["Compression ratio", "Write time", "Read time"]):
-        left = 25 + 85 * j
+        left = 25 + 92 * j
         panel_title(left + width / 2, 17, f"({chr(97+j)}) {title}")
         total, io = [
             ("ratio", None),
             ("write_ns_per_point", "write_io_ns_per_point"),
             ("read_ns_per_point", "read_io_ns_per_point"),
         ][j]
-        # Scale each time axis to the slower of the two measured methods.
+        # Scale the write and read axes independently across the three methods.
         headroom = 1.15 * max(row[total] for row in rows)
         step = 2 if j == 0 else spacing(headroom)
         ticks = [i * step for i in range(max(4, ceil(headroom / step)) + 1)]
@@ -837,16 +837,15 @@ def system(folder):
 
         y_axis(left, top, h, ticks, y, "Time (ns/point)" if j else "compression ratio")
         for k, row in enumerate(rows):
-            center = left + width * (0.231 if k == 0 else 0.769)
-            color = ["#2ca02c", "#17becf"][k]
+            center = left + width * ((k + 0.5) / 3)
+            color = ["#2ca02c", "#F39B38", "#17becf"][k]
             boundary = y(row[io]) if j else bottom
             if j:
-                rect(center - 8.7, boundary, 17.4, bottom - boundary, color, io, 1)
-            rect(center - 8.7, y(row[total]), 17.4, boundary - y(row[total]), color, total)
+                rect(center - 7.6, boundary, 15.2, bottom - boundary, color, f"{methods[k]} {io}", 1)
+            rect(center - 7.6, y(row[total]), 15.2, boundary - y(row[total]), color, f"{methods[k]} {total}")
             value = format(row[total], ".2f" if j else ".3f")
-            label(center, y(row[total]) - 4.4, value, size=7.0, w=26)
-            label(center, bottom + 6.5, "Prune-RMQ" if k else "Fixed", size=7.05, w=39)
-            if not k:
-                label(center, bottom + 14.5, "(*s* = 8)", size=7.05, w=32)
+            label(center, y(row[total]) - 4.4, value, size=7.05, w=21.5)
+            label(center, bottom + 6.5, "Prune-" if k else "Fixed", size=7.05, w=21.5)
+            label(center, bottom + 14.5, ("(*s* = 8)", "Pow2", "RMQ")[k], size=7.05, w=21.5)
         frame(left, top, width, h)
     return deck

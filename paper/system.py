@@ -11,7 +11,10 @@ import sys
 from common import TABLE, check, inputs, means, read, timing_stats, write
 from inputs import EXPECTED
 
-MODES = {"PackSize8": "Fixed", "OptimalPackSize": "Prune-RMQ"}
+BASELINE = ("PackSize8", "OptimalPackSize")
+POW2 = "PrunePow2"
+MODES = {"PackSize8": "Fixed", POW2: "Prune-Pow2", "OptimalPackSize": "Prune-RMQ"}
+PUBLISHED = Path(__file__).resolve().parent / "figure17"
 METRICS = {"encode": "Write Encode", "write_io": "Write IO", "write": "Write Time",
            "read_io": "Read IO", "decode": "Read Decode", "read": "Read Time"}
 TEST = "SprintzPackSize8VsOptimal."
@@ -43,12 +46,13 @@ def stream_samples(writes, reads, name, n, mode):
     return size, a, b
 
 
-def summarize(writes, reads, counts, variation=None, streams=None):
+def summarize(writes, reads, counts, variation=None, streams=None, modes=tuple(MODES)):
     """Average each operation independently over all 50 rounds of each sequence."""
-    check(len(writes) == len(reads) == ROUNDS * len(MODES) * len(counts), "unexpected sample count")
+    check(len(writes) == len(reads) == ROUNDS * len(modes) * len(counts), "unexpected sample count")
     result = []
     for name, n in counts.items():
-        for mode, method in MODES.items():
+        for mode in modes:
+            method = MODES[mode]
             size, written, replayed = stream_samples(writes, reads, name, n, mode)
             ratio = 8*n/size
             if streams is not None:
@@ -81,21 +85,21 @@ def table_counts(folder):
     return counts
 
 
-def read_measurements(work, label, points, direct):
+def read_measurements(work, label, points, direct, pow2_only=False):
     text = (work / "run.log").read_text()
     check(f"dataset={label}.bin points={points} repeat=1 io_block_bytes={BLOCK}" in text,
           f"Incorrect input or block size for {label}")
     order = re.findall(r"\[measure\] (\w+) dataset=(\w+)\.bin iter=(\d+)", text)
-    pair = tuple(MODES)
+    modes = (POW2,) if pow2_only else BASELINE
     expected = [(mode, label, str(i)) for i in range(ROUNDS)
-                for mode in (pair if i < ROUNDS // 2 else pair[::-1])]
-    check(order == expected, f"Expected 25 rounds in each order for {label}")
+                for mode in (modes if i < ROUNDS // 2 else modes[::-1])]
+    check(order == expected, f"Wrong mode, order or round count for {label}: {modes}")
     if direct:
         check(f"[read-only] prepare_untimed=1 read_passes=1 io_block_bytes={BLOCK}" in text,
               f"Missing direct-read preparation check for {label}")
         for marker in ("[cache] eviction=PASS resident_pages=0 ", "[direct-cache] resident_pages_after=0 ",
                        "[storage-read]"):
-            check(text.count(marker) == ROUNDS * len(MODES), f"Missing direct I/O checks for {label}: {marker}")
+            check(text.count(marker) == ROUNDS * len(modes), f"Missing direct I/O checks for {label}: {marker}")
     else:
         check("[selector] exhaustive_match=PASS page_values=1024" in text, "missing exhaustive check")
     check("[  PASSED  ] 1 test." in text and "[  FAILED  ]" not in text, f"Failed checks for {label}")
@@ -103,7 +107,7 @@ def read_measurements(work, label, points, direct):
     ordered = read(work / "checkpoint.csv")
     check(len(raw) == len(ordered) and [r["Mode"] for r in ordered] == [m for m, _, _ in expected],
           f"Checkpoint order for {label}")
-    for mode in MODES:
+    for mode in modes:
         check([r for r in raw if r["Mode"] == mode] == [r for r in ordered if r["Mode"] == mode],
               f"Checkpoint mismatch for {label}/{mode}")
     if direct:
@@ -113,9 +117,10 @@ def read_measurements(work, label, points, direct):
     return ordered
 
 
-def environment(folder, direct):
+def environment(folder, direct, pow2_only=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TSFILE_", "GTEST_"))}
     env.update(TSFILE_BENCHMARK_DATA_DIR=str(folder.resolve()), TSFILE_BENCHMARK_DATA_REPEAT="1",
+               TSFILE_BENCHMARK_POW2_ONLY=str(int(pow2_only)),
                TSFILE_BENCHMARK_WARMUP="0", TSFILE_BENCHMARK_MEASURE_REPEATS=str(ROUNDS // 2),
                TSFILE_BENCHMARK_COLD_IO="1", TSFILE_WRITE_O_SYNC="1",
                TSFILE_WRITE_FSYNC_CHUNK_KB="0", TSFILE_WRITE_FSYNC_CHUNK_BYTES=str(BLOCK),
@@ -128,9 +133,9 @@ def environment(folder, direct):
     return env
 
 
-def phase(binary, folder, out, cpu, direct, counts):
+def phase(binary, folder, out, cpu, direct, counts, pow2_only=False):
     out.mkdir()
-    env = environment(folder, direct)
+    env = environment(folder, direct, pow2_only)
     command = ["nice", "-n", "10", "taskset", "-c", str(cpu), binary.resolve()]
     tests = "PageByte.*"
     if direct:
@@ -146,9 +151,34 @@ def phase(binary, folder, out, cpu, direct, counts):
         with log.open("x") as stream:
             subprocess.run(command + ["--gtest_filter=" + TEST + "CsvBenchmarkFairOrder"], env=env,
                            cwd=work, stdout=stream, stderr=subprocess.STDOUT, check=True)
-        samples.extend(read_measurements(work, label, points, direct))
+        samples.extend(read_measurements(work, label, points, direct, pow2_only))
     write(out / "samples.csv", samples)
     return samples
+
+
+def add_published_baselines(filename, measured):
+    """Keep the released Fixed and Prune-RMQ rows when only Prune-Pow2 was timed."""
+    baseline = [r for r in read(PUBLISHED / filename) if r["method"] in {MODES[m] for m in BASELINE}]
+    check(all(r["method"] == MODES[POW2] for r in measured), "expected only Prune-Pow2 samples")
+    datasets = ("",) if filename == "means.csv" else TABLE
+    operations = tuple(METRICS) if filename == "variation.csv" else ("",)
+    expected = [(ds, method, op) for ds in datasets for method in MODES.values() for op in operations]
+    rows = baseline + measured
+    keyed = {(r.get("dataset", ""), r["method"], r.get("operation", "")): r for r in rows}
+    check(len(rows) == len(keyed) and set(keyed) == set(expected), f"Incomplete or duplicate rows: {filename}")
+    return [keyed[k] for k in expected]
+
+
+def report(out, writes, reads, counts, pow2_only=False):
+    variation, streams = [], []
+    modes = (POW2,) if pow2_only else tuple(MODES)
+    rows = summarize(writes, reads, counts, variation, streams, modes)
+    totals = means(rows, ("method",), ["ratio", *(k + "_ns_per_point" for k in METRICS)])
+    for filename, data in (("stream-sizes.csv", streams), ("variation.csv", variation),
+                           ("per_sequence.csv", rows), ("means.csv", totals)):
+        if pow2_only:
+            data = add_published_baselines(filename, data)
+        write(out / filename, data)
 
 
 def main():
@@ -158,6 +188,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--cpu", type=int, required=True, help="CPU for writes and, by default, reads")
     parser.add_argument("--read-cpu", type=int, help="Optional CPU for the separate read phase")
+    parser.add_argument("--pow2-only", action="store_true",
+                        help="Time only Prune-Pow2 and reuse the published Fixed and Prune-RMQ rows")
     args = parser.parse_args()
     check(sys.platform == "linux" and sys.byteorder == "little", "Linux little-endian host required")
     read_cpu = args.cpu if args.read_cpu is None else args.read_cpu
@@ -165,14 +197,17 @@ def main():
     counts = table_counts(args.input)
     check(max(counts.values()) < 2**31 - 1, "sequence exceeds the benchmark range")
     args.out.mkdir(parents=True, exist_ok=False)
-    writes = phase(args.binary, args.input, args.out / "write", args.cpu, False, counts)
-    reads = phase(args.binary, args.input, args.out / "read", read_cpu, True, counts)
-    variation, streams = [], []
-    rows = summarize(writes, reads, counts, variation, streams)
-    write(args.out / "stream-sizes.csv", streams)
-    write(args.out / "variation.csv", variation)
-    write(args.out / "per_sequence.csv", rows)
-    write(args.out / "means.csv", means(rows, ("method",), ["ratio", *(k+"_ns_per_point" for k in METRICS)]))
+    writes, reads = [], []
+    if not args.pow2_only:
+        writes.extend(phase(args.binary, args.input, args.out / "write", args.cpu, False, counts))
+        reads.extend(phase(args.binary, args.input, args.out / "read", read_cpu, True, counts))
+    else:
+        print("Using published Fixed and Prune-RMQ rows from", PUBLISHED, flush=True)
+    pow2 = args.out / "pow2"
+    pow2.mkdir()
+    writes.extend(phase(args.binary, args.input, pow2 / "write", args.cpu, False, counts, pow2_only=True))
+    reads.extend(phase(args.binary, args.input, pow2 / "read", read_cpu, True, counts, pow2_only=True))
+    report(args.out, writes, reads, counts, args.pow2_only)
 
 
 if __name__ == "__main__":
