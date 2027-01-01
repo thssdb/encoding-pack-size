@@ -9,7 +9,7 @@ import subprocess
 
 import numpy as np
 
-from common import TABLE, check, inputs, means, timing_stats, write
+from common import TABLE, check, inputs, means, read, timing_stats, write
 from inputs import EXPECTED
 from suite import cores
 
@@ -55,7 +55,26 @@ def ranges(n):
         yield offset, min(CHUNK, n - offset)
 
 
-def aggregate_dataset(name, n, codecs, batches):
+WIRE_FIELDS = ("header_bits", "payload_bits", "pad_bits", "packs", "oracle_candidates",
+               "tied_pages", "zero_delta_pages", "batches")
+PUBLISHED = Path(__file__).resolve().parent / "figure15"
+
+
+def check_sprintz(row, offset, count):
+    """Validate the page-aligned V3 counters even when an input ends with a singleton."""
+    pages = (count + 1023) // 1024
+    searches = 0 if row["layout"] == "Original" else pages - int(count % 1024 == 1)
+    check(int(row["offset"]) == offset and int(row["pages"]) == pages
+          and int(row["searches"]) == searches and int(row["batches"]) == (pages + 31) // 32,
+          "wrong Sprintz page, search or batch count")
+    check(int(row["header_bits"]) == pages * 16 + 88 * int(row["packs"])
+          and 0 <= int(row["pad_bits"]) <= 7 * pages
+          and sum(int(row[k]) for k in ("header_bits", "payload_bits", "pad_bits")) == 8 * int(row["bytes"]),
+          "inconsistent Sprintz page headers, padding or payload")
+
+
+def aggregate_dataset(name, n, codecs, batches, wire=None):
+    layout_totals = {h: dict.fromkeys(WIRE_FIELDS, 0) for h in LAYOUTS}
     totals = {(codec, layout, r): dict.fromkeys(COUNTERS, 0)
               for codec in codecs for layout in LAYOUTS for r in range(-1, ROUNDS)}
     for offset, count, rows in batches:
@@ -64,10 +83,10 @@ def aggregate_dataset(name, n, codecs, batches):
             if codecs == ("NeaTS",):
                 normalize_neats(row, offset, count)
             elif codecs == ("Sprintz",):
-                pages = (count + 1023) // 1024
-                check(int(row["offset"]) == offset and int(row["pages"]) == pages
-                      and 0 <= int(row["searches"]) <= pages and int(row["bytes"]) >= 9 * pages,
-                      f"{name} at {offset}: wrong Sprintz range or page counts")
+                check_sprintz(row, offset, count)
+                if int(row["round"]) == -1:
+                    for field in WIRE_FIELDS:
+                        layout_totals[row["layout"]][field] += int(row[field])
             key = row["codec"], row["layout"], int(row["round"])
             check(key in pending, f"{name} at {offset}: unexpected or duplicate {key}")
             pending.remove(key)
@@ -84,12 +103,16 @@ def aggregate_dataset(name, n, codecs, batches):
         warmup = totals[codec, layout, -1]
         check(t["values"] == n and t["bytes"] == warmup["bytes"] and t["searches"] == warmup["searches"],
               f"{name} {codec} {layout}: inconsistent round totals")
+        if wire is not None and codec == "Sprintz" and r == -1:
+            wire.append(dict(dataset=name, method="Fixed" if layout == "Original" else layout,
+                             points=n, pages=(n+1023)//1024, bytes=t["bytes"], searches=t["searches"],
+                             ratio=8*n/t["bytes"], **layout_totals[layout]))
         yield dict(dataset=name, codec=codec, layout=layout, round=r, values=n, bytes=t["bytes"],
                    ratio=8 * n / t["bytes"], encode_ns=t["encode_ns"] if r >= 0 else "",
                    decode_ns=t["decode_ns"] if r >= 0 else "", searches=t["searches"])
 
 
-def measure_ranges(build, files, sizes, params, cpus, codecs):
+def measure_ranges(build, files, sizes, params, cpus, codecs, wire=None):
     """Run each aligned range on one core and reduce in input order."""
     jobs = [(name, off, count) for name, n in sizes for off, count in ranges(n)]
 
@@ -120,7 +143,7 @@ def measure_ranges(build, files, sizes, params, cpus, codecs):
             by_range.update(records)
     for name, n in sizes:
         batches = ((off, count, by_range[name, off]) for off, count in ranges(n))
-        yield from aggregate_dataset(name, n, codecs, batches)
+        yield from aggregate_dataset(name, n, codecs, batches, wire)
 
 
 def summarize(samples, codecs=TYPES, variation=None):
@@ -145,17 +168,32 @@ def summarize(samples, codecs=TYPES, variation=None):
     return result
 
 
+def with_other_codecs(filename, sprintz):
+    """A Sprintz-only run leaves all four other published codec groups unchanged."""
+    def key(r):
+        return r.get("dataset"), r["codec"], r["method"], r.get("operation")
+
+    fresh = {key(r): r for r in sprintz}
+    check(len(fresh) == len(sprintz), "duplicate Sprintz summary")
+    rows = read(PUBLISHED / filename)
+    check(set(fresh) == {key(r) for r in rows if r["codec"] == "Sprintz"}, "incomplete Sprintz summary")
+    return [fresh[key(r)] if r["codec"] == "Sprintz" else r for r in rows]
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="directory containing compare, neats and sprintz")
     parser.add_argument("input", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--sprintz-only", action="store_true",
+                        help="Measure Sprintz and keep the other four codecs from the published summary")
     args = parser.parse_args()
     cpus = cores(args.workers)
     out = args.out.resolve()
     build = args.build.resolve()
-    for binary in ("compare", "neats", "sprintz"):
+    binaries = ("sprintz",) if args.sprintz_only else ("compare", "neats", "sprintz")
+    for binary in binaries:
         check((build / binary).is_file(), f"missing executable: {build / binary}")
     files = list(inputs(args.input, TABLE))
     params = {}
@@ -167,18 +205,22 @@ def main():
         for name, file in files:
             print(name, name + ".bin", sep="\t", file=dst)
     sizes = [(name, EXPECTED[name][0]) for name, _ in files]
-    records = []
-    for codecs in (BASE, ("NeaTS",), ("Sprintz",)):
-        records.extend(measure_ranges(build, dict(files), sizes, params, cpus, codecs))
+    records, wire = [], []
+    groups = (("Sprintz",),) if args.sprintz_only else (BASE, ("NeaTS",), ("Sprintz",))
+    for codecs in groups:
+        workers = cpus[:8] if codecs == ("Sprintz",) else cpus
+        records.extend(measure_ranges(build, dict(files), sizes, params, workers, codecs, wire))
     samples = [row for row in records if row["round"] >= 0]
     write(out / "check.csv", [row for row in records if row["round"] < 0])
     write(out / "time.csv", samples)
+    write(out / "wire_layout.csv", wire)
     variation = []
-    rows = summarize(samples, variation=variation)
-    write(out / "variation.csv", variation)
-    write(out / "per_dataset.csv", rows)
-    write(out / "means.csv", means(rows, ("codec", "method"),
-                                    ("ratio", "encode_ns_per_point", "decode_ns_per_point")))
+    rows = summarize(samples, ("Sprintz",) if args.sprintz_only else TYPES, variation)
+    totals = means(rows, ("codec", "method"), ("ratio", "encode_ns_per_point", "decode_ns_per_point"))
+    if args.sprintz_only:
+        print("Using published ALP, LeCo, TS2Diff and NeaTS rows from", PUBLISHED, flush=True)
+    for name, data in (("variation.csv", variation), ("per_dataset.csv", rows), ("means.csv", totals)):
+        write(out / name, with_other_codecs(name, data) if args.sprintz_only else data)
 
 
 if __name__ == "__main__":

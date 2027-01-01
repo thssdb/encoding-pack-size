@@ -7,14 +7,12 @@ We use 50 timed rounds per operation and give each dataset equal weight.
 
 ## Reproduce this revision
 
-The [verified experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/406a206960594e6d376160bdaed74acfd6a2ea23)
-pins the programs, tests and summaries for all ten datasets. To reproduce
-that revision in a new checkout, run the following commands.
+To reproduce the current experiment snapshot in a new checkout, run the
+following commands.
 
 ```sh
 git clone --branch main https://github.com/thssdb/encoding-pack-size.git
 cd encoding-pack-size
-git checkout --detach 406a206960594e6d376160bdaed74acfd6a2ea23
 git rev-parse HEAD
 python3 -m venv .venv
 source .venv/bin/activate
@@ -70,9 +68,19 @@ The decoded int64 files occupy 11,803,833,888 bytes.
 | 11, 13 | Fixed, Prune-Pow2, All and Prune-RMQ across seven page capacities | [Per-dataset results](paper/sweep/per_dataset.csv) |
 | 12 | Nine fixed powers of two from 2 through 512 and two per-page searches | [Means](paper/fixed/means.csv) |
 | 14, 15 | Determination time and pruning by rule | [Time](paper/search/search.csv), [rates](paper/figure14/per_dataset.csv) |
-| 16 | Sprintz, ALP, LeCo, TS2Diff and NeaTS | [Layouts](paper/figure15/means.csv) |
+| 16 | [Sprintz, ALP, LeCo, TS2Diff and NeaTS](paper/README.md#figure-16) | [Layouts](paper/figure15/means.csv), [Sprintz bytes](paper/figure15/wire_layout.csv) |
 | 17 | FastLanes, SIMDComp and G-ALP | [Hardware guide](paper/hardware/README.md), [timings](paper/figure16/timings.csv) |
 | 18 | [Sprintz in TsFile](paper/README.md#figure-18) with Fixed, Prune-Pow2 and Prune-RMQ | [Per-sequence results](paper/figure17/per_sequence.csv), [means](paper/figure17/means.csv) |
+
+### Figure 16. Packing within five compression algorithms
+
+![Compression ratio and in-memory compression time](paper/figure15/codec_layout.png)
+
+Figures 16 and 18 use the [same Sprintz page codec](paper/cpp/sprintz_page/page_codec.h).
+Fixed packs eight residuals at a time. The two searches determine one pack
+size per page. The encoded lengths match for all 30 sequence and layout
+combinations. Figure 16 times in-memory compression. Figure 18 measures
+writes and reads, including disk I/O.
 
 ### Figure 18. Sprintz in TsFile
 
@@ -82,11 +90,13 @@ Each method processes one copy of each sequence and pads only the end of
 each page to a byte boundary. We measure 50 synchronous writes and 50
 direct reads per method and sequence with 4 KiB requests at queue depth one.
 
-Prune-Pow2 has the lowest mean write time (75.32 ns/point), down 34.29%
+Prune-Pow2 has the lowest mean write time (76.15 ns/point), down 27.41%
 from Fixed (`s = 8`). Prune-RMQ has the highest mean compression ratio
-(6.220) and the lowest mean read time (23.27 ns/point). The
-[reproduction guide](paper/README.md#figure-18) covers both the full run
-and the `--pow2-only` option, which reuses the published baseline results.
+(6.220) and the lowest mean read time (23.27 ns/point). Its mean write
+time is 102.91 ns/point, 1.91% below Fixed. See the
+[paired differences](paper/figure17/paired-writes.csv) and the
+[reproduction guide](paper/README.md#figure-18) for timing variation and
+the method order used for each sequence.
 
 The figure numbers follow the paper. The original data directory names
 preserve existing links. [Correctness and timing variation](paper/README.md#correctness-and-timing-variation)

@@ -177,6 +177,44 @@ class ReportedTests(unittest.TestCase):
                 self.close(row[f"{total}_ns_per_point"], float(row[f"{operation}_ns_per_point"])
                            + float(row[f"{total}_io_ns_per_point"]), (key, total))
 
+    def test_sprintz_matches_across_figures(self):
+        methods = ("Fixed", *ADAPTIVE)
+        wire = self.grid("figure15/wire_layout.csv", ("dataset", "method"), TABLE, methods)
+        system = self.grid("figure17/stream-sizes.csv", ("dataset", "method"), TABLE, methods)
+        layouts = {(r["dataset"], r["method"]): r for r in read(ROOT / "figure15/per_dataset.csv")
+                   if r["codec"] == "Sprintz"}
+        for key, row in wire.items():
+            full, tail = divmod(int(row["points"]), 1024)
+            pages = full + int(tail > 0)
+            self.assertEqual(int(row["pages"]), pages)
+            self.assertEqual(row["points"], system[key]["points"])
+            self.assertEqual(row["bytes"], system[key]["encoded_bytes"])
+            self.assertEqual(int(row["header_bits"]), 16 * pages + 88 * int(row["packs"]))
+            self.assertEqual(sum(int(row[k]) for k in ("header_bits", "payload_bits", "pad_bits")),
+                             8 * int(row["bytes"]))
+            self.assertLessEqual(int(row["pad_bits"]), 7 * pages)
+            if key[1] == "Fixed":
+                self.assertEqual(int(row["packs"]), full * 128 + (max(1, (tail + 6) // 8) if tail else 0))
+            self.assertEqual(int(row["searches"]), 0 if key[1] == "Fixed" else pages - (tail == 1))
+            self.close(layouts[key]["ratio"], float(system[key]["compression_ratio"]), key)
+            self.close(row["ratio"], float(layouts[key]["ratio"]), key)
+
+    def test_paired_write_differences(self):
+        data = self.grid("figure17/per_sequence.csv", ("dataset", "method"), TABLE, ("Fixed", *ADAPTIVE))
+        expected = {(ds, "Fixed", "Prune-RMQ") for ds in TABLE}
+        expected.update((ds, a, b) for ds in ("MA", "MT")
+                        for a, b in (("Fixed", "Prune-Pow2"), ("Prune-Pow2", "Prune-RMQ")))
+        for pair in read(ROOT / "figure17/paired-writes.csv"):
+            ds, a, b = pair["dataset"], pair["baseline"], pair["method"]
+            self.assertIn((ds, a, b), expected)
+            expected.remove((ds, a, b))
+            diff = float(data[ds, a]["write_ns_per_point"]) - float(data[ds, b]["write_ns_per_point"])
+            self.close(pair["saving_ns_per_point_mean"], diff, (ds, a, b))
+            self.assertEqual(int(pair["rounds"]), 50)
+            self.assertTrue(0 <= int(pair["wins"]) <= 50)
+            self.assertGreaterEqual(float(pair["saving_ns_per_point_sd"]), 0)
+        self.assertFalse(expected)
+
     def test_figure18_single_copy_streams(self):
         methods = ("Fixed", *ADAPTIVE)
         data = self.grid("figure17/per_sequence.csv", ("dataset", "method"), TABLE, methods)
@@ -192,7 +230,7 @@ class ReportedTests(unittest.TestCase):
             fixed, pow2, rmq = (int(sizes[ds, method]["encoded_bytes"]) for method in methods)
             self.assertGreaterEqual(fixed, pow2)
             self.assertGreaterEqual(pow2, rmq)
-        for method, slower in (("Prune-Pow2", {"ON"}), ("Prune-RMQ", {"FS", "MT"})):
+        for method, slower in (("Prune-Pow2", {"ON"}), ("Prune-RMQ", {"FS", "MA", "MT"})):
             self.assertEqual({ds for ds in TABLE if float(data[ds, method]["write_ns_per_point"])
                               > float(data[ds, "Fixed"]["write_ns_per_point"])}, slower)
             for ds in TABLE:

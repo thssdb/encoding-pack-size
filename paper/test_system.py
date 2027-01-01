@@ -120,6 +120,69 @@ class SystemTests(unittest.TestCase):
                     self.assertEqual(len(batch), 50 if only else 150)
                     self.assertEqual({r["Mode"] for r in batch}, {system.POW2} if only else set(system.MODES))
 
+    def test_joint_write_schedule(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scheduled = system.write_order()
+            env = system.environment(root, False, joint=True)
+            sequence = env["TSFILE_BENCHMARK_WRITE_ORDER"]
+            self.assertEqual(len(sequence), 150)
+            self.assertEqual(scheduled, system.write_order())
+            for j in range(3):
+                self.assertEqual(sorted(sequence[j::3].count(m) for m in "012"), [16, 17, 17])
+            for i in range(0, 48, 6):
+                self.assertEqual(len(set(scheduled[i:i+6])), 6)
+            with self.assertRaises(ValueError):
+                system.environment(root, True, joint=True)
+            batch = []
+            messages = ["[benchmark] dataset=MT.bin points=1025 repeat=1 io_block_bytes=4096",
+                        "[selector] exhaustive_match=PASS page_values=1024",
+                        "[selector] exhaustive_match=PASS page_values=1024"]
+            for r, order in enumerate(scheduled):
+                self.assertCountEqual(order, system.MODES)
+                for j, mode in enumerate(order):
+                    self.assertEqual(tuple(system.MODES)[int(sequence[r*3+j])], mode)
+                    row = next(x for x in self.writes if x["Mode"] == mode)
+                    batch.append(dict(row, Dataset="MT.bin"))
+                    messages.append(f"[measure] {mode} dataset=MT.bin iter={r} pos={j}")
+            messages.append("[  PASSED  ] 1 test.")
+            write(root / "checkpoint.csv", batch)
+            write(root / "raw_samples.csv", batch)
+            log = root / "run.log"
+            log.write_text("\n".join(messages))
+            checked = system.read_measurements(root, "MT", 1025, False, joint=True)
+            self.assertEqual(len(checked), 150)
+            self.assertEqual(len(system.paired_writes(checked, {"MT": 1025})), 3)
+            messages[3], messages[4] = messages[4], messages[3]
+            log.write_text("\n".join(messages))
+            with self.assertRaises(ValueError):
+                system.read_measurements(root, "MT", 1025, False, joint=True)
+
+    def test_joint_report_preserves_other_results(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            sizes = read(system.PUBLISHED / "stream-sizes.csv")
+            counts = {r["dataset"]: int(r["points"]) for r in sizes if r["dataset"] in system.JOINT_WRITES}
+            measured = []
+            for name, n in counts.items():
+                for order in system.write_order():
+                    for mode in order:
+                        row = next(r for r in self.writes if r["Mode"] == mode)
+                        size = next(r["encoded_bytes"] for r in sizes
+                                    if r["dataset"] == name and r["method"] == system.MODES[mode])
+                        measured.append({**row, "Dataset": name + ".bin", "Points": n, "TsFile Size (bytes)": size})
+            system.report_joint_only(out, measured, counts)
+            for new, prior in zip(read(out / "per_sequence.csv"), read(system.PUBLISHED / "per_sequence.csv")):
+                if prior["dataset"] not in counts:
+                    self.assertEqual(new, prior)
+                else:
+                    self.assertNotEqual(new["write_ns_per_point"], prior["write_ns_per_point"])
+                    for key in ("ratio", "read_ns_per_point", "decode_ns_per_point", "read_io_ns_per_point"):
+                        self.assertEqual(new[key], prior[key])
+            self.assertEqual(len(read(out / "paired-writes.csv")), 14)
+            with self.assertRaises(ValueError):
+                system.report_joint_only(out, measured[:-1], counts)
+
     def test_order_and_checkpoints(self):
         for pow2 in (False, True):
             with self.subTest(pow2=pow2):

@@ -33,7 +33,7 @@ def adapt(dest, name):
     if name == "TsFile":
         for header in ["bp_prune_rmq.h", "page_pack_search.h"]:
             shutil.copyfile(HERE / header, dest / "cpp/src/encoding/optimal" / header)
-        # Figure 18 uses its own page-aligned stream while the upstream tests retain their codec.
+        # Figures 16 and 18 share the V3 page codec. Upstream tests retain their own codec.
         for name_in_test in ("page_bits.h", "page_codec.h", "page_tests.inc"):
             shutil.copyfile(HERE / "sprintz_page" / name_in_test, dest / "cpp/test/encoding" / name_in_test)
     for file, expected in json.loads((HERE / "adapted.json").read_text())[name].items():
@@ -83,6 +83,35 @@ def prepare_neats(repo, dest):
     (dest / "segments.hpp").write_text(code)
 
 
+def build_sprintz(system, dest, prepare_only):
+    """Compile the in-memory adapter against the exact TsFile tree used by Figure 18."""
+    cpp = system.resolve() / "cpp"
+    build = cpp / "build"
+    lib = build / "lib"
+    manifest = json.loads((HERE / "adapted.json").read_text())["TsFile"]
+    for rel in ("test/encoding/page_codec.h", "test/encoding/page_bits.h",
+                "src/encoding/optimal/page_pack_search.h", "src/encoding/optimal/bp_prune_rmq.h"):
+        source = cpp / rel
+        if not source.is_file() or sha256(source.read_bytes()).hexdigest() != manifest["cpp/" + rel]:
+            raise ValueError(f"Build the pinned Figure 18 system tree first: {source}")
+    if prepare_only:
+        return
+    if not (lib / "libtsfile.so").is_file():
+        raise ValueError("The system build needs libtsfile.so. Run build.py system without --prepare-only.")
+    for name in ("page_pack_search.h", "bp_prune_rmq.h"):
+        if (build / "include/encoding/optimal" / name).read_bytes() != (HERE / name).read_bytes():
+            raise ValueError(f"Stale TsFile build header: {name}")
+    definitions = ("__STDC_FORMAT_MACROS", "ENABLE_GZIP", "ENABLE_LZ4", "ENABLE_LZOKAY",
+                   "ENABLE_SNAPPY", "ENABLE_ZLIB")
+    includes = [build / "include", build / "third_party", build / "third_party/google_snappy",
+                cpp / "third_party/google_snappy", cpp / "third_party/lz4", cpp / "third_party/lzokay",
+                cpp / "third_party/zlib-1.2.13", build / "third_party/zlib-1.3.1", cpp / "third_party/zlib-1.3.1"]
+    run(os.getenv("CXX", "g++"), "-std=gnu++17", "-O3", "-DNDEBUG", "-march=native", "-ffp-contract=off",
+        *("-D" + flag for flag in definitions), "-iquote", cpp / "test/encoding",
+        *("-I" + str(h) for h in includes), HERE / "sprintz.cpp", "-o", dest / "sprintz",
+        "-L" + str(lib), "-Wl,-rpath," + str(lib), "-ltsfile", "-lcrypto", "-lpthread", cwd=dest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(required=True, dest="experiment")
@@ -90,16 +119,21 @@ def main():
     layouts.add_argument("alp", type=Path)
     layouts.add_argument("leco", type=Path)
     layouts.add_argument("neats", type=Path)
+    layouts.add_argument("--system", type=Path, help="Figure 18 system build (default: sibling system)")
+    sprintz = sub.add_parser("sprintz", help="Build only the Figure 16 Sprintz adapter")
+    sprintz.add_argument("system", type=Path, help="Figure 18 system build")
     system = sub.add_parser("system")
     system.add_argument("tsfile", type=Path)
     system.add_argument("--gtest-zip", type=Path)
-    for p in (layouts, system):
+    for p in (layouts, sprintz, system):
         p.add_argument("destination", type=Path)
         p.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     dest = args.destination.resolve()
     dest.mkdir(parents=True, exist_ok=False)
-    if args.experiment == "layouts":
+    if args.experiment == "sprintz":
+        build_sprintz(args.system, dest, args.prepare_only)
+    elif args.experiment == "layouts":
         export(args.alp, ALP, "include", dest)
         export(args.leco, LECO, "headers", dest)
         adapt(dest, "LeCo")
@@ -109,7 +143,7 @@ def main():
                         "-march=native", "-ffp-contract=off"]
             run(*compiler, "-Iinclude", "-Iheaders", HERE / "compare.cpp", "-o", "compare", cwd=dest)
             run(*compiler, "-iquote", ".", HERE / "neats.cpp", "-o", "neats", cwd=dest)
-            run(*compiler, HERE / "sprintz.cpp", "-o", "sprintz", cwd=dest)
+            build_sprintz(args.system or dest.parent / "system", dest, False)
     else:
         export(args.tsfile, TSFILE, "cpp", dest)
         adapt(dest, "TsFile")
