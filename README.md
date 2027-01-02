@@ -7,6 +7,8 @@ We use 50 timed rounds per operation and give each dataset equal weight.
 
 ## Reproduce this revision
 
+The [experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/db84d1baef19423e0e6a6c253154ae634d5539f7) pins the code, tests and figure inputs for this revision.
+
 The [C++ selector](paper/cpp/bp/search.hpp) implements Algorithm 2.
 It checks the prefix maximum at the first unvisited two-pack size and
 uses at most one extra range maximum query to test the remaining interval.
@@ -16,6 +18,7 @@ input files and validation checks.
 ```sh
 git clone --branch main https://github.com/thssdb/encoding-pack-size.git
 cd encoding-pack-size
+git checkout --detach db84d1baef19423e0e6a6c253154ae634d5539f7
 git rev-parse HEAD
 python3 -m venv .venv
 source .venv/bin/activate
