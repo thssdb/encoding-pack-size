@@ -7,14 +7,15 @@ We use 50 timed rounds per operation and give each dataset equal weight.
 
 ## Reproduce this revision
 
-The [verified experiment snapshot](https://github.com/thssdb/encoding-pack-size/tree/fb090b1c51b3fcc8679645bd95ba2e8b30728a24)
-pins the programs, tests and summaries for all ten datasets. To reproduce
-that revision in a new checkout, run the following commands.
+The [C++ selector](paper/cpp/bp/search.hpp) implements Algorithm 2.
+It checks the prefix maximum at the first unvisited two-pack size and
+uses at most one extra range maximum query to test the remaining interval.
+The [reproduction guide](paper/README.md) maps each figure to its code,
+input files and validation checks.
 
 ```sh
 git clone --branch main https://github.com/thssdb/encoding-pack-size.git
 cd encoding-pack-size
-git checkout --detach fb090b1c51b3fcc8679645bd95ba2e8b30728a24
 git rev-parse HEAD
 python3 -m venv .venv
 source .venv/bin/activate
@@ -34,7 +35,7 @@ python3 -B paper/test_reported.py
 python3 -B paper/test_inputs.py
 python3 -B paper/test_system.py
 python3 -B paper/test_plots.py
-python3 -B paper/plot.py --prepare paper/distributions --sweep paper/sweep --fixed paper/fixed --search paper/search --layouts paper/figure15 --simd paper/figure16 --system paper/figure17 --out target/reported --pptx-only
+python3 -B paper/plot.py --reported --out target/reported --pptx-only
 ```
 
 Open the editable slides in `target/reported`. For example,
@@ -67,12 +68,23 @@ The decoded int64 files occupy 11,803,833,888 bytes.
 | Figures | Experiment | Published data |
 | --- | --- | --- |
 | 2, 3, 10 | Optimal sizes and TW page costs | [Distributions and example](paper/distributions/) |
-| 11, 13 | Fixed, Prune-Pow2, All and Prune-RMQ across seven page capacities | [Per-dataset results](paper/sweep/per_dataset.csv) |
+| 11 | Fixed, Prune-Pow2, All and Prune-RMQ on 1,024-value pages | [Results](paper/methods/per_dataset.csv), [means](paper/methods/means.csv) |
 | 12 | Nine fixed powers of two from 2 through 512 and two per-page searches | [Means](paper/fixed/means.csv) |
-| 14, 15 | Determination time and pruning by rule | [Time](paper/search/search.csv), [rates](paper/figure14/per_dataset.csv) |
+| 13 | BP at seven page capacities | [Results](paper/sweep/per_dataset.csv), [means](paper/sweep/means.csv) |
+| 14 | Determination time for six search methods | [Time and savings](paper/search/search.csv) |
+| 15 | Candidates pruned and determination time saved by each rule group | [Rates](paper/figure14/per_dataset.csv), [ablation](paper/figure14/ablation.csv), [RMQ calls](paper/figure14/queries.csv) |
 | 16 | [Sprintz, ALP, LeCo, TS2Diff and NeaTS](paper/README.md#figure-16) | [Layouts](paper/figure15/means.csv), [Sprintz bytes](paper/figure15/wire_layout.csv) |
 | 17 | FastLanes, SIMDComp and G-ALP | [Hardware guide](paper/hardware/README.md), [timings](paper/figure16/timings.csv) |
 | 18 | [Sprintz in TsFile](paper/README.md#figure-18) with Fixed, Prune-Pow2 and Prune-RMQ | [Per-sequence results](paper/figure17/per_sequence.csv), [means](paper/figure17/means.csv) |
+
+### Figures 14 and 15. How much work does pruning save?
+
+Prune-RMQ reduces mean determination time by 84.28% relative to exhaustive
+search. Figure 15 compares the full search with each rule group removed
+in turn. With the other rules enabled, the two-pack rules reduce the mean
+number of RMQs per page from 4,296.58 to 4,162.56 and mean determination
+time from 17.37 to 16.73 ns/point. The
+[ablation guide](paper/README.md#figure-15) explains the denominators.
 
 ### Figure 16. Packing within five compression algorithms
 
@@ -94,11 +106,10 @@ direct reads per method and sequence with 4 KiB requests at queue depth one.
 
 Prune-Pow2 has the lowest mean write time (76.15 ns/point), down 27.41%
 from Fixed (`s = 8`). Prune-RMQ has the highest mean compression ratio
-(6.220) and the lowest mean read time (23.27 ns/point). Its mean write
-time is 102.91 ns/point, 1.91% below Fixed. See the
-[paired differences](paper/figure17/paired-writes.csv) and the
-[reproduction guide](paper/README.md#figure-18) for timing variation and
-the method order used for each sequence.
+(6.220) and the lowest mean read time (23.21 ns/point). Its mean write
+time is 92.24 ns/point, 12.07% below Fixed. The
+[Figure 18 guide](paper/README.md#figure-18) covers the stream format,
+I/O protocol and lossless checks.
 
 The figure numbers follow the paper. The original data directory names
 preserve existing links. [Correctness and timing variation](paper/README.md#correctness-and-timing-variation)

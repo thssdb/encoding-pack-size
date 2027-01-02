@@ -9,7 +9,7 @@ import subprocess
 
 import numpy as np
 
-from common import TABLE, check, inputs, means, read, timing_stats, write
+from common import TABLE, check, inputs, means, timing_stats, write
 from inputs import EXPECTED
 from suite import cores
 
@@ -50,14 +50,15 @@ def normalize_neats(row, offset, count):
                searches=0 if fixed else int(row["nonzero"]))
 
 
-def ranges(n):
-    for offset in range(0, n, CHUNK):
-        yield offset, min(CHUNK, n - offset)
+def ranges(n, codecs):
+    # Preserve complete groups of 32 pages, including for long model-fitting runs.
+    size = 1024 * 1024 if codecs == ("NeaTS",) else CHUNK
+    for offset in range(0, n, size):
+        yield offset, min(size, n - offset)
 
 
 WIRE_FIELDS = ("header_bits", "payload_bits", "pad_bits", "packs", "oracle_candidates",
                "tied_pages", "zero_delta_pages", "batches")
-PUBLISHED = Path(__file__).resolve().parent / "figure15"
 
 
 def check_sprintz(row, offset, count):
@@ -114,7 +115,7 @@ def aggregate_dataset(name, n, codecs, batches, wire=None):
 
 def measure_ranges(build, files, sizes, params, cpus, codecs, wire=None):
     """Run each aligned range on one core and reduce in input order."""
-    jobs = [(name, off, count) for name, n in sizes for off, count in ranges(n)]
+    jobs = [(name, off, count) for name, n in sizes for off, count in ranges(n, codecs)]
 
     def worker(i):
         cpu = cpus[i]
@@ -142,7 +143,7 @@ def measure_ranges(build, files, sizes, params, cpus, codecs, wire=None):
         for records in pool.map(worker, range(len(cpus))):
             by_range.update(records)
     for name, n in sizes:
-        batches = ((off, count, by_range[name, off]) for off, count in ranges(n))
+        batches = ((off, count, by_range[name, off]) for off, count in ranges(n, codecs))
         yield from aggregate_dataset(name, n, codecs, batches, wire)
 
 
@@ -168,18 +169,6 @@ def summarize(samples, codecs=TYPES, variation=None):
     return result
 
 
-def with_other_codecs(filename, sprintz):
-    """A Sprintz-only run leaves all four other published codec groups unchanged."""
-    def key(r):
-        return r.get("dataset"), r["codec"], r["method"], r.get("operation")
-
-    fresh = {key(r): r for r in sprintz}
-    check(len(fresh) == len(sprintz), "duplicate Sprintz summary")
-    rows = read(PUBLISHED / filename)
-    check(set(fresh) == {key(r) for r in rows if r["codec"] == "Sprintz"}, "incomplete Sprintz summary")
-    return [fresh[key(r)] if r["codec"] == "Sprintz" else r for r in rows]
-
-
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="directory containing compare, neats and sprintz")
@@ -187,7 +176,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--sprintz-only", action="store_true",
-                        help="Measure Sprintz and keep the other four codecs from the published summary")
+                        help="Measure and report all three Sprintz layouts only")
     args = parser.parse_args()
     cpus = cores(args.workers)
     out = args.out.resolve()
@@ -217,10 +206,8 @@ def main():
     variation = []
     rows = summarize(samples, ("Sprintz",) if args.sprintz_only else TYPES, variation)
     totals = means(rows, ("codec", "method"), ("ratio", "encode_ns_per_point", "decode_ns_per_point"))
-    if args.sprintz_only:
-        print("Using published ALP, LeCo, TS2Diff and NeaTS rows from", PUBLISHED, flush=True)
     for name, data in (("variation.csv", variation), ("per_dataset.csv", rows), ("means.csv", totals)):
-        write(out / name, with_other_codecs(name, data) if args.sprintz_only else data)
+        write(out / name, data)
 
 
 if __name__ == "__main__":

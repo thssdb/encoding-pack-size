@@ -10,7 +10,46 @@ Tick now() {
 }
 // Materialize the allocation and stored output even when only its size enters the checksum.
 inline void escape(const void *ptr) { asm volatile("" ::"g"(ptr) : "memory"); }
-constexpr Method variants[] = {All, Prune, Table, Rmq, PowerAll, Pow};
+constexpr Method variants[] = {All, Prune, Table, Rmq, PowerAll, Pow,
+                               RmqNo45, RmqNo23, RmqNo1, PowNo1, PowNo23};
+constexpr Method counted[] = {Rmq, RmqNo45, RmqNo23, RmqNo1};
+using Queries = std::array<std::array<U, 4>, std::size(counted)>;
+
+// Independent of the timer. Check actual calls against the surviving pack counts.
+void audit(Work &w, Choice full, Choice power, Queries &totals) {
+    Profile p;
+    for (size_t i = 0; i < std::size(counted); ++i) {
+        p.clear(w.n);
+        Method m = counted[i];
+        require(w.select<true>(m, &p) == full && w.select(m) == full, "ablation changed BP choice");
+        int packs = 0;
+        for (int s = 1; s < w.n; ++s) {
+            int reason = p.reason[s];
+            require(reason <= 5, "incomplete attribution");
+            if (reason == 0) packs += w.count(s);
+            if (m == RmqNo1) require(reason != 1, "integer multiples disabled");
+            if (m == RmqNo23) require(reason != 2 && reason != 3, "bounds disabled");
+            if (m == RmqNo45) require(reason < 4 && !p.probe && !p.direct, "two-pack rules disabled");
+        }
+        require(p.probe <= 1 && p.direct <= 1 && p.full + p.tail + 2*p.direct == packs, "RMQ counts");
+        totals[i][0] += p.full;
+        totals[i][1] += p.tail;
+        totals[i][2] += p.probe;
+        totals[i][3] += p.direct;
+    }
+    for (Method m : {Pow, PowNo1, PowNo23}) {
+        p.clear(w.n);
+        require(w.select<true>(m, &p) == power && w.select(m) == power, "power-of-two optimum");
+        int covered = 0;
+        for (int mask : p.masks) {
+            require(!(covered & mask), "overlapping attribution");
+            covered |= mask;
+        }
+        require(covered == 2 * int(std::bit_floor(unsigned(w.n))) - 1, "power-of-two coverage");
+        if (m == PowNo1) require(!p.masks[1], "integer multiples disabled");
+        if (m == PowNo23) require(!p.masks[2] && !p.masks[3], "bounds disabled");
+    }
+}
 
 struct Sample {
     Work w;
@@ -19,7 +58,8 @@ struct Sample {
     std::vector<Stream> streams[4];
     int cap, points;
 
-    void prepare(const char *path, size_t start, int n, int capacity) {
+    void prepare(const char *path, size_t start, int n, int capacity, bool ablation) {
+        Queries totals{};
         require(std::find(std::begin(caps), std::end(caps), capacity) != std::end(caps), "capacity");
         require(BP_FIXED_SIZE <= capacity, "fixed pack size exceeds page capacity");
         require(n > 0 && n <= (1 << 22) && start % capacity == 0, "input range");
@@ -49,6 +89,7 @@ struct Sample {
             require(w.select(Rmq) == r && w.select(Pow) == p, "timed/profile mismatch");
             if (cap == 1024)
                 require(w.select(Prune) == r && w.select(Table) == a, "search ablation");
+            if (ablation) audit(w, r, p, totals);
             ++hist[r.s];
             ties += hits > 1;
             for (int j = 1; j <= len; ++j) {
@@ -76,10 +117,17 @@ struct Sample {
         }
         for (int s = 1; s <= cap; ++s)
             if (hist[s]) std::cout << s << ' ' << hist[s] << '\n';
+        if (ablation) {
+            for (auto &group : totals) {
+                std::cout << "queries";
+                for (auto count : group) std::cout << ' ' << count;
+                std::cout << '\n';
+            }
+        }
         std::cout << "ready" << std::endl;
     }
     Tick timed(char phase, int m, int batches) {
-        require(cap && m >= 0 && m < (phase == 'S' ? 6 : 4) && batches > 0, "invalid timing mode");
+        require(cap && m >= 0 && m < (phase == 'S' ? int(std::size(variants)) : 4) && batches > 0, "invalid timing mode");
         U hash = 7;
         Tick start = now();
         for (int rep = 0; rep < batches; rep++) {
@@ -124,6 +172,8 @@ void tests() {
         require(exact.cost == r.cost && power == g && w.select(Table) == exact &&
                     w.select(Prune) == r,
                 "reference on synthetic");
+        Queries totals{};
+        audit(w, r, power, totals);
         require(*std::max_element(p.reason + 1, p.reason + n + 1) <= 5, "incomplete profile");
         for (Method m : {Fixed, All, Pow, Rmq}) {
             auto st = bp_encode(w, a.data(), n, cap, m);
@@ -170,14 +220,16 @@ int main(int argc, char **argv) {
             for (auto parent : make_forward()) std::cout << parent << '\n';
             return 0;
         }
-        require(argc == 2 || argc == 6, "bp --print-forward | FORWARD [FILE OFFSET COUNT CAPACITY]");
+        const bool ablation = argc == 7 && std::string(argv[6]) == "--ablation";
+        require(argc == 2 || argc == 6 || ablation,
+                "bp --print-forward | FORWARD [FILE OFFSET COUNT CAPACITY [--ablation]]");
         load_forward(argv[1]);
         if (argc == 2) {
             tests();
             return 0;
         }
         Sample sample;
-        sample.prepare(argv[2], std::stoull(argv[3]), std::stoi(argv[4]), std::stoi(argv[5]));
+        sample.prepare(argv[2], std::stoull(argv[3]), std::stoi(argv[4]), std::stoi(argv[5]), ablation);
         char phase;
         int index, batches;
         Tick warmup;

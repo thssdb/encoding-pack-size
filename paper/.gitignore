@@ -28,3 +28,11 @@ __pycache__/
 !/figure17/variation.csv
 !/distributions/example.csv
 !/table2.csv
+!/methods/means.csv
+!/methods/per_dataset.csv
+!/methods/variation.csv
+!/search/encode_check.csv
+!/figure14/ablation.csv
+!/figure14/queries.csv
+!/figure15/wire_layout.csv
+!/figure17/paired-writes.csv

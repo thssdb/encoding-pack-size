@@ -82,13 +82,15 @@ def check_sprintz_page(binary, path, name, offset, n):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("build", type=Path, help="directory containing the neats and sprintz binaries")
+    parser.add_argument("build", type=Path, help="directory containing the layout binaries")
     parser.add_argument("input", type=Path, help="directory containing the ten Table 2 binaries")
     parser.add_argument("--sprintz-only", action="store_true", help="Test Sprintz without building NeaTS")
+    parser.add_argument("--datasets", nargs="+", choices=TABLE, default=TABLE)
     args = parser.parse_args()
+    check(len(set(args.datasets)) == len(args.datasets), "duplicate dataset")
     binary = (args.build / "neats").resolve()
     sprintz = (args.build / "sprintz").resolve()
-    for name, path in inputs(args.input, TABLE):
+    for name, path in inputs(args.input, args.datasets):
         n = EXPECTED[name][0]
         check(path.stat().st_size == n * 8, f"{name}: expected the complete sequence")
         cap, shift = neats_parameters(path, EXPECTED[name][1])
@@ -97,6 +99,14 @@ def main():
             count = min(PAGE, n - offset)
             if not args.sprintz_only:
                 check_page(binary, path, name, offset, count, cap, shift)
+                log = subprocess.check_output([binary.parent / "compare", "audit", name, path,
+                                               str(offset), str(count)], text=True)
+                rows = list(csv.DictReader(log.splitlines()))
+                wanted = {(codec, layout) for codec in ("ALP", "LeCo", "TS2Diff")
+                          for layout in ("Original", "Prune-Pow2", "Prune-RMQ")}
+                check(len(rows) == 9 and {(r["codec"], r["layout"]) for r in rows} == wanted
+                      and all(int(r["values"]) == count and int(r["bytes"]) > 0 and r["round"] == "-1"
+                              for r in rows), f"{name}: incomplete codec preflight")
             check_sprintz_page(sprintz, path, name, offset, count)
 
     # Stream sizes include the page and model headers. The first four fit exactly in one model.
@@ -129,10 +139,11 @@ def main():
         files = {name: Path(tmp) / (name + ".bin") for name, _ in sizes}
         timed = list(measure_ranges(sprintz.parent, files, sizes, {}, [None], ("Sprintz",)))
         check(len(timed) == 2 * 3 * (1 + ROUNDS), "expected checked warmup and 50 rounds per layout")
-    print(f"Passed Sprintz on {2 * len(TABLE)} boundary pages, {len(sprintz_samples)} synthetic "
+    print(f"Passed Sprintz on {2 * len(args.datasets)} boundary pages, {len(sprintz_samples)} synthetic "
           "sequences and two timed input ranges.")
     if not args.sprintz_only:
-        print(f"Passed NeaTS on {2 * len(TABLE)} boundary pages and {len(samples)} synthetic sequences.")
+        print(f"Passed ALP, LeCo, TS2Diff and NeaTS on {2 * len(args.datasets)} boundary pages. "
+              f"Passed {len(samples)} synthetic NeaTS sequences.")
 
 
 if __name__ == "__main__":

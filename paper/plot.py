@@ -14,20 +14,20 @@ from common import check
 
 
 FOLDERS = dict(
-    prepare="distributions", sweep="sweep", fixed="fixed", search="search",
+    prepare="distributions", methods="methods", sweep="sweep", fixed="fixed", search="search", pruning="pruning",
     layouts="layout-run", simd="simd", system="system-run"
 )
-PUBLISHED = dict(prepare="distributions", sweep="sweep", fixed="fixed", search="search",
+PUBLISHED = dict(prepare="distributions", methods="methods", sweep="sweep", fixed="fixed", search="search", pruning="figure14",
                  layouts="figure15", simd="figure16", system="figure17")
 FIGURES = {
     2: ("optimal_pack_size_distribution", "prepare", charts.frequency),
     3: ("pack_cost_panels", "prepare", charts.cost),
     10: ("optimal_pack_size_per_dataset", "prepare", charts.histogram),
-    11: ("pack_methods", "sweep", charts.comparison),
+    11: ("pack_methods", "methods", charts.comparison),
     12: ("bp_fixed_pack_sizes", "fixed", charts.fixed_sizes),
     13: ("bp_vary_page_size", "sweep", partial(charts.comparison, sweep=True)),
     14: ("bp_search_stacked", "search", charts.search),
-    15: ("pruning_rate", "sweep", charts.pruning),
+    15: ("pruning_rate", "pruning", charts.pruning),
     16: ("codec_layout", "layouts", charts.layouts_figure),
     17: ("simd_gpu", "simd", simd.build),
     18: ("system_compare", "system", charts.system),
@@ -106,7 +106,9 @@ def export(out, decks):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("figures", nargs="*", type=int, help="Default: " + " ".join(map(str, FIGURES)))
-    parser.add_argument("--root", type=Path, default=Path("target"))
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--root", type=Path, help="Read fresh experiment outputs under this directory")
+    inputs.add_argument("--reported", action="store_true", help="Only use the bundled tables")
     parser.add_argument("--out", type=Path, default=Path("target/figures"), help="New output directory")
     parser.add_argument("--pptx-only", action="store_true")
     for name, folder in FOLDERS.items():
@@ -115,14 +117,23 @@ def main():
     numbers = args.figures or list(FIGURES)
     if len(set(numbers)) != len(numbers) or not set(numbers) <= FIGURES.keys():
         parser.error("Choose distinct numbers from " + str(list(FIGURES)))
+    if args.reported and any(getattr(args, k) for k in FOLDERS):
+        parser.error("--reported cannot be combined with custom inputs")
+    sources = {}
+    for number in numbers:
+        group = FIGURES[number][1]
+        src = getattr(args, group) or (args.root or Path("target")) / FOLDERS[group]
+        if args.reported or (args.root is None and not src.exists() and not getattr(args, group)):
+            src = Path(__file__).resolve().parent / PUBLISHED[group]
+        if not src.is_dir():
+            parser.error(f"Missing {group} inputs at {src}")
+        sources[group] = src
     out = args.out.resolve()
     out.mkdir(parents=True)
     decks = []
     for number in numbers:
         stem, group, draw = FIGURES[number]
-        src = getattr(args, group) or args.root / FOLDERS[group]
-        if not src.exists() and not getattr(args, group):
-            src = Path(__file__).resolve().parent / PUBLISHED[group]
+        src = sources[group]
         print(f"Fig. {number}: {src} -> {stem}", flush=True)
         deck = draw(src)
         path = out / (stem + ".pptx")

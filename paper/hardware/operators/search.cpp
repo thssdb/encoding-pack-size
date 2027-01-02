@@ -547,7 +547,38 @@ Result select_size(const uint32_t *x,int z) {
         }
         if(s<=N/2 || s<=first || s>last)visit(s,true);
     }
-    for(int s=lo;s<N && sum+waste[s]+z<=r.cost;++s){
+    // A raw two-pack lower bound remains valid under physical rounding.
+    // Only a bound that proves dominance, or an endpoint attaining the
+    // lower bound, can replace the entire suffix. Preserve the smallest tie.
+    const int start=std::max(lo,N/2);
+    int cutoff=N,chosen=0,endpoint_cost=0;
+    if (start<N && (first<start || first==N-1)) {
+        const int tail_width=y[N-1];
+        // Prefix waste reconstructs the maximum on [0,N-1).
+        const int peak=(int(waste[N-1])+sum-tail_width)/(N-1);
+        bool ok=true;
+        if (first==N-1) {
+            // Only the last item reaches W. One prefix lookup tests P5.
+            // 512 <= start < 1024, so k=9. No interior RMQ is needed.
+            if constexpr(Group||Layer) ok=prefix_max[start]==peak;
+            else ok=gap>=512 && std::max(rmq[9][0],rmq[9][start-512])==peak;
+        } else if (peak>tail_width && start<N-1) {
+            // The first maximum is already inside the prefix. Test P4.
+            const int nmid=N-1-start,k=31-__builtin_clz(unsigned(nmid));
+            if constexpr(Gap) ok=suffix_width(N-start)<=tail_width;
+            else ok=std::max(rmq[k][start],rmq[k][N-1-(1<<k)])<=tail_width;
+        }
+        if (ok) {
+            const int e=(peak>=tail_width?start:N-1);
+            const int low=2*z+e*peak+(N-e)*tail_width;
+            const int actual=2*z+body<K>(e,peak)+body<K>(N-e,tail_width);
+            if (low>r.cost || (low==r.cost && r.s<=start)) cutoff=start;
+            else if (actual==low) {
+                cutoff=start;chosen=e;endpoint_cost=actual;
+            }
+        }
+    }
+    for(int s=lo;s<cutoff && sum+waste[s]+z<=r.cost;++s){
         if(s>N/2 && s>first && s<=last){s=last;continue;}
         if constexpr(Jump) {
             if(s>gap && z>0 && N-table.p[s].tail<=last) {
@@ -564,6 +595,12 @@ Result select_size(const uint32_t *x,int z) {
             }
         }
         visit(s,false);
+    }
+    if(chosen) {
+        ++r.visits;
+        if (endpoint_cost<r.cost || (endpoint_cost==r.cost && chosen<r.s)) {
+            r.s=chosen;r.cost=endpoint_cost;
+        }
     }
     return r;
 }

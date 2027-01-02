@@ -88,6 +88,12 @@ def fixtures(root, transforms=("BP",)):
             for k, t, m in product(TABLE, transforms, NAMES.values())
         ],
     )
+    for name in ("methods", "pruning"):
+        shutil.copyfile(root / "sweep/per_dataset.csv", root / name / "per_dataset.csv")
+    write(root / "pruning/ablation.csv", [
+        dict(algorithm=m, dataset=k, rule=rule, search_time_saving_pct=v)
+        for k, m in product(TABLE, ("Prune-RMQ", "Prune-Pow2"))
+        for rule, v in zip(charts.RULE_NAMES, (4, 12, 7) if m == "Prune-RMQ" else (15, -3))])
     write(
         root / "sweep/means.csv",
         [metrics(c, t, m) for c, t, m in product(CAPS, transforms, NAMES.values())],
@@ -236,18 +242,18 @@ class PlotTests(unittest.TestCase):
     def test_figure12_geometry(self):
         folder = Path(__file__).parent / "fixed"
         shapes = charts.fixed_sizes(folder).slides[0].shapes
-        for metric, ceiling in zip(FIXED_METRICS, (10, 32, 4.5)):
+        for metric, ceiling in zip(FIXED_METRICS, (10, 20, 3)):
             for row in read(folder / "means.csv"):
                 tag = f"{row['method']} {metric}"
                 items = [shape for shape in shapes if shape.name == tag]
-                height = 56 * float(row[metric]) / ceiling
+                height = 51 * float(row[metric]) / ceiling
                 if row["method"].startswith("Fixed-"):
                     self.assertEqual(len(items), 1)
                     self.assertAlmostEqual(items[0].height.pt / drawing.SCALE, height, places=4)
                 else:
                     self.assertGreater(len(items), 1)
                     for item in items:
-                        self.assertAlmostEqual(item.top.pt / drawing.SCALE, 83 - height, places=4)
+                        self.assertAlmostEqual(item.top.pt / drawing.SCALE, 74 - height, places=4)
 
     def test_figure2_uses_pooled_percentages(self):
         with TemporaryDirectory() as tmp:
@@ -312,10 +318,9 @@ class PlotTests(unittest.TestCase):
                         self.assertEqual(len(elements), 4)
                     else:
                         self.assertGreater(len(elements), 20)
-                    if number in (14, 15):
+                    if number == 14:
                         self.assertEqual(deck.slide_width, drawing.pt(248))
                         self.assertEqual(deck.slide_height, drawing.pt(97))
-                    if number == 14:
                         self.assertIn("Determination time saved (%)", [s.name for s in elements])
                         self.assertTrue(any("pow2_pct: -10." in s.name for s in elements))
                     if number == 16:
@@ -324,9 +329,12 @@ class PlotTests(unittest.TestCase):
                         self.assertEqual(sum(name.endswith(" upper") for name in bars), 3)
                         self.assertEqual(sum(name.endswith(" lower") for name in bars), 3)
                     if number == 15:
+                        self.assertEqual(deck.slide_width, drawing.pt(250))
+                        self.assertEqual(deck.slide_height, drawing.pt(181))
+                        self.assertIn("Determination time saved (%)", [s.name for s in elements])
                         for method in ("Prune-Pow2", "Prune-RMQ"):
-                            tags = [s.name for s in elements if s.name.startswith(f"BP ({method})")]
-                            self.assertEqual(len(tags), (2 if method == "Prune-Pow2" else 3) * len(TABLE))
+                            tags = [s.name for s in elements if s.name.startswith((method + " ", f"BP ({method}) "))]
+                            self.assertEqual(len(tags), 2 * (2 if method == "Prune-Pow2" else 3) * len(TABLE))
                             self.assertEqual(any("Monotonicity" in tag for tag in tags), method == "Prune-RMQ")
                     if number == 11:
                         names = {s.name for s in elements}
@@ -356,16 +364,51 @@ class PlotTests(unittest.TestCase):
                 if value == 0:
                     self.assertNotIn(tag, bars)
                 else:
-                    self.assertAlmostEqual(bars.pop(tag).height.pt / drawing.SCALE, 44 * value / 100,
+                    self.assertAlmostEqual(bars.pop(tag).height.pt / drawing.SCALE, 45 * value / 100,
                                            places=4)
         self.assertFalse(bars)
+
+    def test_ablation_colors_and_values(self):
+        folder = Path(__file__).resolve().parent / "figure14"
+        slides = charts.pruning(folder).slides
+        shapes = {s.name: s for s in slides[0].shapes}
+        self.assertTrue(set(charts.COLORS).isdisjoint(charts.RULE_COLORS))
+        self.assertEqual(len(set(charts.RULE_COLORS)), 3)
+        for row in read(folder / "ablation.csv"):
+            method, rule, ds = row["algorithm"], row["rule"], row["dataset"]
+            val = float(row["search_time_saving_pct"])
+            self.assertFalse(method == "Prune-Pow2" and rule == "Monotonicity")
+            if val:
+                bar = shapes[f"{method} {ds} {rule} {val:.9f}%"]
+                expected = charts.RULE_COLORS[charts.RULE_NAMES.index(rule)]
+                self.assertEqual(str(bar.fill.fore_color.rgb), expected[1:].upper())
+                if val < 0:
+                    self.assertGreater(bar.top.pt / drawing.SCALE, 104)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            shutil.copyfile(folder / "per_dataset.csv", path / "per_dataset.csv")
+            write(path / "ablation.csv", read(folder / "ablation.csv")[:-1])
+            with self.assertRaisesRegex(ValueError, "Missing per-dataset"):
+                charts.pruning(path)
+
+    def test_colors_match_across_figures(self):
+        folder = Path(__file__).resolve().parent
+        bp = charts.comparison(folder / "methods").slides[0].shapes
+        system = charts.system(folder / "figure17").slides[0].shapes
+        self.assertIn("BP (Fixed)", {s.text for s in bp if s.has_text_frame})
+        self.assertIn("BP (All)", {s.text for s in bp if s.has_text_frame})
+        for method in ("Fixed", "Prune-Pow2", "Prune-RMQ"):
+            ref = [s for s in bp if s.name.startswith(f"BP ({method}) AB ratio:")]
+            bars = [s for s in system if s.name.startswith(method + " ")]
+            self.assertEqual((len(ref), len(bars)), (1, 5))
+            self.assertEqual({s.fill.fore_color.rgb for s in bars}, {ref[0].fill.fore_color.rgb})
 
     def test_reported_figure16(self):
         folder = Path(__file__).resolve().parent / "figure15"
         deck = charts.layouts_figure(folder)
         labels = {s.text for s in deck.slides[0].shapes if s.has_text_frame}
         self.assertTrue({"Sprintz", "ALP", "LeCo", "TS2Diff", "NeaTS"} <= labels)
-        self.assertTrue({"0", "120", "6750", "6780", "6810"} <= labels)
+        self.assertTrue({"0", "6000", "7500", "9000"} <= labels)
 
     def test_layout_axis_covers_new_timings(self):
         times = np.array([[20., 22., 24.], [40., 48., 51.], [8., 16., 32.], [813., 822., 829.]])

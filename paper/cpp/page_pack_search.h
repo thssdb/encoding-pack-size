@@ -56,7 +56,8 @@ inline int page_pack_search(const std::vector<uint8_t>& y, int z, bool pow2,
         return payload + z > minimum;
     };
     const int seed = best;
-    visit(seed);
+    if (!pow2 && !byte_padded && last == n) minimum = n*prefix[n] + z;
+    else visit(seed);
     if (pow2) {
         for (int s = 1; s < seed; s *= 2) {
             if (lower(s) > minimum) break;
@@ -65,27 +66,32 @@ inline int page_pack_search(const std::vector<uint8_t>& y, int z, bool pow2,
         return best;
     }
 
-    // The two-pack endpoint rules require continuous bit packing.
-    int stop = last, skip = n;
-    if (!byte_padded && last == n) {
-        int middle = 0;
-        for (int s = n - 1; s >= (n + 1) / 2; --s) {
-            if (middle <= y.back() && y.back() <= prefix[s]) stop = s;
-            if (middle <= prefix[s] && prefix[s] < y.back()) skip = s;
-            // At the next smaller s, the middle gains the old first pack's last value.
-            middle = std::max(middle, int(y[s-1]));
-        }
-    }
+    // Keep the codec's original candidate order, aligned cost, and smallest tied size.
     int split = 1;
     while (split < last && lower(split + 1) < other(split + 1)) ++split;
     std::vector<uint8_t> excluded(last + 1);
     auto check = [&](int s) {
-        if (s == seed || (skip <= s && s < n - 1)) return;
-        if (!excluded[s] && visit(s))
+        if (s != seed && !excluded[s] && visit(s))
             for (int t = 2*s; t <= last; t += s) excluded[t] = 1;
     };
-    for (int s = std::min(split, stop); s >= 1 && other(s) <= minimum; --s) check(s);
-    for (int s = split + 1; s <= stop && lower(s) <= minimum; ++s) check(s);
+    for (int s = split; s >= 1 && other(s) <= minimum; --s) check(s);
+    const int start = std::max((n+1)/2,split+1);
+    const int peak = prefix[n-1], tail = y.back();
+    bool eligible = !byte_padded && last==n && start<n && prefix[start]==peak;
+    if (eligible && peak>tail && start<n-1) {
+        const int len=n-1-start, k=31-__builtin_clz(unsigned(len));
+        eligible=std::max(table[k][start],table[k][n-1-(1<<k)])<=tail;
+    }
+    const int stop=eligible ? start : last;
+    for (int s=split+1;s<stop;++s) {
+        if (lower(s)>minimum) return best;
+        check(s);
+    }
+    if (eligible && lower(start)<=minimum) {
+        const int e=peak>=tail ? start : n-1;
+        const int cost=e*peak+(n-e)*tail+2*z;
+        if (cost<minimum || (cost==minimum && e<best)) best=e;
+    }
     return best;
 }
 

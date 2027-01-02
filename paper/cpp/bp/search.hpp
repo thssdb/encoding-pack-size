@@ -22,7 +22,7 @@ inline void require(bool value, const char *reason) {
         throw std::runtime_error(reason);
 }
 inline int width(U x) { return std::bit_width(x); }
-enum Method { Fixed, All, Pow, Rmq, Prune, Table, PowerAll };
+enum Method { Fixed, All, Pow, Rmq, Prune, Table, PowerAll, PowNo1, PowNo23, RmqNo1, RmqNo23, RmqNo45 };
 struct Choice {
     int s, cost;
     bool operator==(const Choice &) const = default;
@@ -55,10 +55,13 @@ inline void load_forward(const std::string &file = "forward.txt") {
 // Codes are in paper order. A candidate that was actually evaluated overrides any mark.
 struct Profile {
     B reason[limit + 1];
+    // Updated only by the untimed, profiled instantiation.
+    int full, tail, probe, direct;
     int masks[4]; // Pow2: evaluated, propositions 1, 2 and 3
     void clear(int n) {
         std::fill_n(reason, n + 1, B(255));
         reason[n] = 0;
+        full = tail = probe = direct = 0;
         std::fill_n(masks, 4, 0);
     }
     void mark(int a, int b, int code) {
@@ -123,17 +126,20 @@ struct Work {
             hi = max(hi, a[i]);
         return hi;
     }
-    template <bool rmq> int cost(int s) const {
+    template <bool rmq, bool record = false> int cost(int s, Profile *p = nullptr) const {
         int c = count(s) * z;
         if constexpr (rmq) {
             int k = std::bit_width(unsigned(s)) - 1;
             const B *row = k ? table[k - 1] : y;
             int off = s - (1 << k), l = 0;
-            for (; l + s <= n; l += s)
+            for (; l + s <= n; l += s) {
+                if constexpr (record) ++p->full;
                 c += s * max(row[l], row[l + off]);
+            }
             if (l < n) {
                 int r = n - l, j = std::bit_width(unsigned(r)) - 1;
                 const B *v = j ? table[j - 1] : y;
+                if constexpr (record) ++p->tail;
                 c += r * max(v[l], v[n - (1 << j)]);
             }
         } else {
@@ -160,7 +166,7 @@ struct Work {
             *ties = hits;
         return a;
     }
-    template <bool record> Choice powers(Profile *p) {
+    template <bool record, bool p1 = true, bool p23 = true> Choice powers(Profile *p) {
         // Only a logarithmic number of prefix endpoints can be queried.
         // Sum the full page once and extend [0,s) only for visited powers.
         int total = 0, head = 0, prev = 0;
@@ -173,25 +179,27 @@ struct Work {
         if constexpr (record)
             p->masks[0] = top;
         for (int s = 1; s <= top; s *= 2) {
-            int add = 0;
-            B peak = 0;
-            for (int i = prev; i < s; ++i) {
-                add += y[i];
-                peak = max(peak, y[i]);
-            }
-            head += add;
-            highest = max(highest, peak);
-            prev = s;
-            if (s * highest + total - head + z > best.cost) {
-                if constexpr (record)
-                    p->power(s, top, 2);
-                break;
-            }
             const int packs = count(s);
-            if (total + packs * z > best.cost) {
-                if constexpr (record)
-                    p->power(s, s, 3);
-                continue;
+            if constexpr (p23) {
+                int add = 0;
+                B peak = 0;
+                for (int i = prev; i < s; ++i) {
+                    add += y[i];
+                    peak = max(peak, y[i]);
+                }
+                head += add;
+                highest = max(highest, peak);
+                prev = s;
+                if (s * highest + total - head + z > best.cost) {
+                    if constexpr (record)
+                        p->power(s, top, 2);
+                    break;
+                }
+                if (total + packs * z > best.cost) {
+                    if constexpr (record)
+                        p->power(s, s, 3);
+                    continue;
+                }
             }
             if constexpr (record)
                 p->masks[0] |= s;
@@ -199,7 +207,7 @@ struct Work {
             const int c = s == top ? seed : s == 1 ? total + n * z : cost<false>(s);
             if (c < best.cost || (c == best.cost && s < best.s))
                 best = {s, c};
-            if (c - (packs - 1) * z > best.cost) {
+            if (p1 && c - (packs - 1) * z > best.cost) {
                 if constexpr (record)
                     p->power(2 * s, top, 1);
                 break;
@@ -207,97 +215,86 @@ struct Work {
         }
         return best;
     }
-    // Algorithm 2. The suffix maximum excludes the last element.
-    template <bool rmq, bool record> Choice prune(Profile *p) {
+    // Test the first unvisited two-pack size. Prefix equality fixes the first
+    // maximum throughout the suffix. Only the interior of pack two may need a query.
+    template <bool rmq, bool record>
+    bool eligible(int first, B peak, B last, Profile *p) const {
+        if (first >= n || prefix[first] != peak) return false;
+        if (last >= peak || first == n - 1) return true;
+        const int len = n - 1 - first;
+        if constexpr (rmq) {
+            const int k = std::bit_width(unsigned(len)) - 1;
+            const B *row = k ? table[k - 1] : y;
+            if constexpr (record) ++p->probe;
+            return max(row[first], row[n - 1 - (1 << k)]) <= last;
+        } else {
+            return scan(y + first, len) <= last;
+        }
+    }
+
+    template <bool rmq, bool record, bool p1 = true, bool p23 = true, bool p45 = true>
+    Choice prune(Profile *p) {
         bounds();
-        if constexpr (rmq)
-            build();
+        if constexpr (rmq) build();
         Choice best{n, n * prefix[n] + z};
-        int cross = 0, stop = n, skip = n;
-        bool eta = false, theta = false;
-        for (int s = 1; s < n; s++) {
+        if (n == 1) return best;
+        int cross = 0;
+        for (int s = 1; s < n; ++s) {
             if (lower(s) <= lower2(s) && lower(s + 1) >= lower2(s + 1)) {
                 cross = s;
                 break;
             }
         }
-        B mid = 0, last = y[n - 1];
-        for (int s = n - 1; s >= (n + 1) / 2; --s) {
-            if (mid <= last && last <= prefix[s]) {
-                eta = true;
-                stop = s;
-            }
-            if (mid <= prefix[s] && prefix[s] <= last) {
-                theta = true;
-                if (s < n - 1 && prefix[s] < last)
-                    skip = s;
-            }
-            mid = max(mid, y[s - 1]);
-        }
-        std::fill_n(inc, n + 1, 0);
-        int cached = -1;
-        auto evaluate = [&](int s) {
-            if constexpr (record)
-                p->reason[s] = 0;
-            int c = s == n - 1 && cached >= 0 ? cached : cost<rmq>(s);
-            if (c < best.cost)
-                best = {s, c};
-            return c;
+        if constexpr (p1) std::fill_n(inc, n + 1, 0);
+        auto certify = [&](int s) {
+            if constexpr (record) p->reason[s] = 0;
+            const int c = cost<rmq, record>(s, p);
+            if (c < best.cost) best = {s, c};
+            if constexpr (p1) inc[s] = c - (count(s) - 1) * z > best.cost;
         };
         if (!cross) {
-            for (int s = 1; s <= n; s++)
-                evaluate(s);
+            for (int s = 1; s < n; ++s) certify(s);
             return best;
         }
-        if (skip < n - 1) {
-            cached = cost<rmq>(n - 1);
-            if constexpr (record)
-                p->reason[n - 1] = 0;
-        }
-        auto omit = [&](int s) {
-            if (skip <= s && s < n - 1) {
-                if constexpr (record)
-                    p->mark(s, s, 5);
-                return true;
-            }
-            return false;
-        };
-        auto certify = [&](int s) {
-            int c = evaluate(s);
-            inc[s] = (c - (count(s) - 1) * z > best.cost);
-        };
-        for (int s = cross; s >= 1; s--) {
-            if (best.cost < lower2(s)) {
-                if constexpr (record)
-                    p->mark(1, s, 3);
+        for (int s = cross; s >= 1; --s) {
+            if (p23 && best.cost < lower2(s)) {
+                if constexpr (record) p->mark(1, s, 3);
                 break;
             }
-            if (!omit(s))
-                certify(s);
+            certify(s);
         }
-        for (int s = cross + 1; s <= stop; s++) {
-            if (best.cost < lower(s)) {
-                if constexpr (record)
-                    p->mark(s, n, 2);
+        const int first = max((n + 1) / 2, cross + 1);
+        const B peak = prefix[n - 1], last = y[n - 1];
+        const int end = p45 && eligible<rmq, record>(first, peak, last, p) ? first : n;
+        for (int s = cross + 1; s < end; ++s) {
+            if (p23 && best.cost < lower(s)) {
+                if constexpr (record) p->mark(s, n - 1, 2);
                 return best;
             }
-            if (omit(s))
-                continue;
-            if (inc[forward[s]]) {
+            if (p1 && inc[forward[s]]) {
                 inc[s] = 1;
-                if constexpr (record)
-                    p->mark(s, s, 1);
+                if constexpr (record) p->mark(s, s, 1);
                 continue;
             }
             certify(s);
         }
-        if (eta) {
-            if constexpr (record)
-                p->mark(stop + 1, n - 1, 4);
-            evaluate(stop);
+        if (end == n) return best;
+        // Defer the endpoint until all earlier candidates have had their turn.
+        if (p23 && best.cost < lower(first)) {
+            if constexpr (record) p->mark(first, n - 1, 2);
+        } else if (peak == last) {
+            // C(s) = n * peak + 2*z cannot beat the initial C(n).
+            if constexpr (record) p->mark(first, n - 1, 4);
+        } else {
+            const int e = peak > last ? first : n - 1;
+            if constexpr (record) {
+                p->mark(first, n - 1, peak > last ? 4 : 5);
+                p->reason[e] = 0;
+                ++p->direct;
+            }
+            const int c = e * peak + (n - e) * last + 2 * z;
+            if (c < best.cost) best = {e, c};
         }
-        if (theta)
-            evaluate(n - 1);
         return best;
     }
     template <bool profile = false> Choice select(Method m, Profile *p = nullptr) {
@@ -315,8 +312,18 @@ struct Work {
             return prune<false, profile>(p);
         case Rmq:
             return prune<true, profile>(p);
+        case RmqNo1:
+            return prune<true, profile, false>(p);
+        case RmqNo23:
+            return prune<true, profile, true, false>(p);
+        case RmqNo45:
+            return prune<true, profile, true, true, false>(p);
         case Pow:
             return powers<profile>(p);
+        case PowNo1:
+            return powers<profile, false, true>(p);
+        case PowNo23:
+            return powers<profile, true, false>(p);
         default:
             throw std::logic_error("not a BP selector");
         }

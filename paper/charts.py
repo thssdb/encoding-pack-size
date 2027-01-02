@@ -13,11 +13,13 @@ from pptx.enum.text import PP_ALIGN
 import drawing as art
 from drawing import new, line, pt
 from common import TABLE, check, read
-from suite import CAPS, NAMES, FIXED_METRICS, FIXED_SIZES
+from suite import CAPS, NAMES, FIXED_METRICS, FIXED_SIZES, RULES as RULE_NAMES
 
 FONT, TICK = 8.05, 7.5
 METHODS = tuple(NAMES.values())
 COLORS = ("#1f77b4", "#7f7f7f", "#ff7f0e", "#d62728")
+# Figure 15 represents pruning mechanisms, not individual codecs or search methods.
+RULE_COLORS = ("#15966A", "#8861B5", "#E0C23A")
 
 
 def bp_rows(folder, filename):
@@ -381,7 +383,7 @@ def fixed_scale(index, values):
 def fixed_sizes(folder):
     """Editable fixed-size comparison and per-page references at capacity 1024."""
     methods, series = fixed_results(folder)
-    deck = new(249, 107)
+    deck = new(249, 97.5)
     colors = ("727272", "D62728")
 
     def dashed(x, y, width, index, tag):
@@ -402,23 +404,23 @@ def fixed_sizes(folder):
     for i, (left, key) in enumerate(zip((20, 101, 182), FIXED_METRICS)):
         values = series[i]
         high, step = fixed_scale(i, values)
-        label(left + 30, 20, titles[i], size=7.15, w=80)
-        frame(left, 27, 60, 56)
-        label(left - 15.7, 55, "Time (ns/point)" if i else "compression ratio", size=7, angle=270, w=60)
+        label(left + 30, 16, titles[i], size=7.15, w=80)
+        frame(left, 23, 60, 51)
+        label(left - 15.7, 48.5, "Time (ns/point)" if i else "compression ratio", size=7, angle=270, w=60)
         for tick in range(round(high / step) + 1):
-            y = 83 - 56*tick*step/high
+            y = 74 - 51*tick*step/high
             line(left - 1.3, y, left, y, weight=0.34)
             label(left - 7.8, y, f"{tick*step:g}", size=6.75, w=10, right=True)
         for j, size in enumerate(FIXED_SIZES):
             pitch = 60 / (len(FIXED_SIZES) + .2)
             x = left + (j + .6) * pitch
-            height = 56*values[j]/high
-            bar(x - pitch * .335, 83 - height, pitch * .67, height, COLORS[0], 0, f"Fixed-{size} {key}")
-            line(x, 83, x, 84.3, weight=0.34)
-            label(x, 90, str(size), size=6.4, angle=290, w=13)
-        label(left + 30, 101, "Pack size *s*", size=7.2, w=53)
+            height = 51*values[j]/high
+            bar(x - pitch * .335, 74 - height, pitch * .67, height, COLORS[0], 0, f"Fixed-{size} {key}")
+            line(x, 74, x, 75.3, weight=0.34)
+            label(x, 81, str(size), size=6.4, angle=290, w=13)
+        label(left + 30, 91.5, "Pack size *s*", size=7.2, w=53)
         for j, method in enumerate(methods[-2:]):
-            dashed(left, 83 - 56*values[-2+j]/high, 60, j, f"{method} {key}")
+            dashed(left, 74 - 51*values[-2+j]/high, 60, j, f"{method} {key}")
     return deck
 
 
@@ -619,53 +621,90 @@ def search(folder):
 
 
 def pruning(folder):
+    """Stack exclusive candidate attributions. Compare leave-one-group-out times side by side."""
     methods = ("Prune-RMQ", "Prune-Pow2")
     rows = sweep_rows(folder, methods=methods)
-    groups = ("Integer multiples", "Lower bounds", "Monotonicity")
-    keys = ("multiples_pct", "bounds_pct", "monotonicity_pct")
-    colors = [COLORS[k] for k in (0, 2, 3)]
-    deck = new(248, 97)
-    for k, (x, group) in enumerate(zip((18, 99, 170), groups)):
-        bar(x, 3, 12, 6.3, colors[k], k % 2, group)
-        label(x + 45, 6, group, size=FONT, w=60)
+    records = read(folder / "ablation.csv")
+    fields = ("multiples_pct", "bounds_pct", "monotonicity_pct")
+    expected = {(m, d, g) for m in methods for d in TABLE
+                for g in RULE_NAMES[:3 if m == methods[0] else 2]}
+    savings = {}
+    for r in records:
+        k = r["algorithm"], r["dataset"], r["rule"]
+        check(k in expected and k not in savings, f"Unknown or duplicate ablation: {k}")
+        savings[k] = number(r, "search_time_saving_pct")
+        check(savings[k] <= 100, f"Invalid time saving: {k}")
+    check(set(savings) == expected, "Missing per-dataset ablation")
+    deck = new(250, 181)
+    art.shapes.turbo_add_enabled = True
+    for k, (x, rule) in enumerate(zip((17, 99, 171), RULE_NAMES)):
+        bar(x, 3, 11.5, 6, RULE_COLORS[k], k % 2, rule)
+        label(x + 44.2, 6, rule, size=8, w=60)
         art.shapes[-1].text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
-    top, bottom, span = 25, 69, 98
+    span = 98
+    for col, (left, method) in enumerate(zip((26.5, 148), methods)):
+        rules = RULE_NAMES[:3 if col == 0 else 2]
+        for row, (top, bottom) in enumerate(((25, 70), (104, 153))):
+            tag = chr(97 + col + 2 * row)
+            label(left + span / 2, top - 8, f"({tag}) BP ({method})", w=112, size=8.2)
+            if not col:
+                title = "Determination time saved (%)" if row else "Pruning rate (%)"
+                label(5.2, (top + bottom) / 2, title, angle=270, w=100 if row else 79, size=7.3 if row else 7.85)
+            low, high, step = 0, 100, 20
+            if row:
+                vals = [v for (m, _, _), v in savings.items() if m == method]
+                lower, upper = min(min(vals), 0), max(max(vals), 0)
+                step = spacing(upper - lower, count=5) if upper > lower else 1
+                low, high = step * floor(lower / step), step * ceil(upper / step)
+                if high == 0:
+                    high = step
 
-    def y(v):
-        return bottom - (bottom - top) * v / 100
+            def y(v):
+                return bottom - (bottom - top) * (v - low) / (high - low)
 
-    for j, (left, method) in enumerate(zip((26, 146), methods)):
-        label(left + span / 2, 16.5, f"({chr(97+j)}) BP ({method})", size=FONT, w=108)
-        if j == 0:
-            label(5.2, (top + bottom) / 2, "Pruning rate (%)", angle=270, w=66, size=FONT)
-        for tick in range(0, 101, 20):
-            line(left - 1.5, y(tick), left, y(tick), weight=.4)
-            label(left - 9, y(tick), str(tick), w=12, right=True, size=TICK)
-        for i, name in enumerate(TABLE):
-            row = rows[name, method]
-            center = left + span * (i + .5) / len(TABLE)
-            tick_x = center - 0.5 if j == 1 and i == len(TABLE) - 1 else center
-            label(tick_x, bottom + 9.5, name, angle=305, size=TICK, w=19)
-            total = 0
-            for k, (group, key) in enumerate(zip(groups, keys)):
-                value = number(row, key)
-                check(value >= 0, "Negative pruning rate")
-                if value == 0:
-                    continue
-                check(method != "Prune-Pow2" or key != "monotonicity_pct",
-                      "Prune-Pow2 only applies integer-multiple and lower-bound pruning")
-                total += value
-                height = (bottom - top) * value / 100
-                tag = f"BP ({method}) {name} {group}: {value:.9f}%"
-                shape = bar(center - 3.9, y(total), 7.8, height, colors[k], k % 2, tag)
-                if height < .6:
-                    shape.line.fill.background()
-            check(total <= 100.000001 and isclose(total, number(row, "pruned_pct"), abs_tol=1e-7),
-                  "Inconsistent pruning rates")
-            line(center, bottom, center, bottom + 1.5, weight=.34)
-        line(left, top, left, bottom)
-        line(left, bottom, left + span, bottom)
-        label(left + span / 2, 90.5, "Dataset", w=58, size=FONT)
+            for j in range(round((high - low) / step) + 1):
+                v = low + step * j
+                line(left - 1.55, y(v), left, y(v), weight=.4)
+                label(left - 8.7, y(v), f"{v:g}".replace("-", "−"), w=12, right=True, size=7.2)
+            for ix, d in enumerate(TABLE):
+                cx = left + span * (ix + .5) / len(TABLE)
+                label(cx - (.55 if col and ix == len(TABLE) - 1 else 0), bottom + 9, d,
+                      angle=305, size=7.23, w=18)
+                line(cx, bottom, cx, bottom + 1.35, weight=.33)
+                datum = rows[d, method]
+                if not row and col:
+                    check(number(datum, fields[2]) == 0, "No two-pack rule for Prune-Pow2")
+                total = 0
+                for k, rule in enumerate(rules):
+                    if row:
+                        value = savings[method, d, rule]
+                        pitch = 8.22 / len(rules)
+                        mid = cx + (k - (len(rules) - 1) / 2) * pitch
+                        width = pitch - .38
+                        y0, y1 = y(0), y(value)
+                        name = f"{method} {d} {rule} {value:.9f}%"
+                    else:
+                        value = number(datum, fields[k])
+                        check(value >= 0, "Negative pruning rate")
+                        mid, width = cx, 7.7
+                        y0, y1 = y(total), y(total + value)
+                        total += value
+                        name = f"BP ({method}) {d} {rule}: {value:.9f}%"
+                    if value:
+                        height = abs(y1 - y0)
+                        shape = bar(mid - width / 2, min(y0, y1), width, height,
+                                    RULE_COLORS[k], k % 2, name)
+                        if height < (.45 if row else .6):
+                            shape.line.fill.background()
+                if not row:
+                    check(total <= 100.000001 and isclose(total, number(datum, "pruned_pct"), abs_tol=1e-7),
+                          f"Inconsistent pruning rates for {method}, {d}")
+            line(left, top, left, bottom)
+            line(left, bottom, left + span, bottom)
+            if low < 0:
+                line(left, y(0), left + span, y(0), weight=.47)
+            if row:
+                label(left + span / 2, 174.5, "Dataset", w=62, size=8)
     return deck
 
 
@@ -712,6 +751,15 @@ def layout_time_break(times):
     lower_max, upper_min, upper_max = 4 * step, center - step, center + step
     if upper_min > lower_max + 2 * step and upper_min <= slow.min() <= slow.max() <= upper_max:
         return step, lower_max, upper_min, upper_max
+    # A wide spread in the NeaTS timings can require separate tick spacing.
+    step = spacing(times[:-1].max(), count=4)
+    lower_max = 4 * step
+    if slow.min() > 4 * lower_max and slow.max() > slow.min():
+        interval = spacing((slow.max() - slow.min()) / 1.5, count=1)
+        upper_min = interval * floor(slow.min() / interval)
+        upper_max = upper_min + 2 * interval
+        if upper_min > lower_max + 2 * step and upper_max >= slow.max():
+            return step, lower_max, upper_min, upper_max
     return None
 
 
@@ -722,10 +770,17 @@ def layout_panel(left, title, ylabel, codecs, layouts, colors, values, axis_brea
         step, lower_max, upper_min, upper_max = axis_break
         scale = (bottom - top - 10.1) / (6 * step)
         lower_top, upper_base = bottom - lower_max * scale, top + 2 * step * scale
-        ticks = [i * step for i in range(5)] + [upper_min, upper_min + step, upper_max]
+        upper_step = (upper_max - upper_min) / 2
+        if not isclose(upper_step, step):
+            lower_top, upper_base = bottom - 33.0, top + 20.0
+            scale = (bottom - lower_top) / lower_max
+        upper_scale = (upper_base - top) / (upper_max - upper_min)
+        ticks = [i * step for i in range(5)] + [upper_min, upper_min + upper_step, upper_max]
 
         def y(value):
-            return bottom - value * scale if value <= lower_max else top + (upper_max - value) * scale
+            if value <= lower_max:
+                return bottom - value * scale
+            return top + (upper_max - value) * upper_scale
     else:
         step = spacing(values.max(), count=4) if timed else max(2, spacing(values.max(), count=6))
         high = step * max(ceil(values.max() / step), 1 if timed else 6)
@@ -838,7 +893,7 @@ def system(folder):
         y_axis(left, top, h, ticks, y, "Time (ns/point)" if j else "compression ratio")
         for k, row in enumerate(rows):
             center = left + width * ((k + 0.5) / 3)
-            color = ["#2ca02c", "#F39B38", "#17becf"][k]
+            color = COLORS[METHODS.index(methods[k])]
             boundary = y(row[io]) if j else bottom
             if j:
                 rect(center - 7.6, boundary, 15.2, bottom - boundary, color, f"{methods[k]} {io}", 1)

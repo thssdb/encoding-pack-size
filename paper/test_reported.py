@@ -134,6 +134,54 @@ class ReportedTests(unittest.TestCase):
                 other = "Fixed" if method == "Fixed-8" else method
                 self.assertEqual(size, int(sweep[ds, "BP", "1024", other]["compressed_bytes"]))
 
+    def test_methods(self):
+        data = self.mean_table("methods", ("transform", "capacity", "method"), (("BP",), ("1024",), METHODS))
+        sweep = self.grid("sweep/per_dataset.csv", ("dataset", "capacity", "method"), TABLE, CAPACITIES, METHODS)
+        for (ds, _, cap, method), row in data.items():
+            ref = sweep[ds, cap, method]
+            for col in row.keys() - {"encode_ns_per_point", "decode_ns_per_point"}:
+                self.assertEqual(row[col], ref[col], (ds, method, col))
+
+    def test_ablation_and_queries(self):
+        rules = ("Integer multiples", "Lower bounds", "Monotonicity")
+        queries = self.grid("figure14/queries.csv", ("dataset", "omitted"), TABLE, ("None", *rules))
+        points = {r["dataset"]: int(r["points"]) for r in read(ROOT / "table2.csv")}
+        for (d, omitted), row in queries.items():
+            q = sum(int(row[k]) for k in ("full_rmq", "tail_rmq", "probe_rmq"))
+            pages = math.ceil(points[d]/1024)
+            self.assertEqual(int(row["pages"]), pages)
+            self.assertEqual(q, int(row["queries"]))
+            self.close(row["queries_per_page"], q/pages, (d, omitted))
+            for key in ("direct_endpoints", "probe_rmq"):
+                self.assertTrue(0 <= int(row[key]) <= pages)
+                if omitted == "Monotonicity":
+                    self.assertEqual(int(row[key]), 0)
+        expected = {(d, m, rule) for d in TABLE for m in ADAPTIVE
+                    for rule in (rules if m == "Prune-RMQ" else rules[:2])}
+        full_times = {}
+        for row in read(ROOT / "figure14/ablation.csv"):
+            key = row["dataset"], row["algorithm"], row["rule"]
+            self.assertIn(key, expected)
+            expected.remove(key)
+            full, off = map(float, (row["full_ns_per_point"], row["without_ns_per_point"]))
+            self.assertTrue(min(full, off) > 0)
+            self.assertEqual(full_times.setdefault(key[:2], full), full)
+            self.close(row["search_time_saving_pct"], 100 * (1-full/off), key)
+            self.assertEqual(int(row["rounds"]), 50)
+            self.assertTrue(0 <= int(row["wins"]) <= 50)
+            self.assertGreaterEqual(float(row["paired_sd_ns_per_point"]), 0)
+        self.assertFalse(expected)
+
+    def test_figure14_encoding_check(self):
+        check = self.grid("search/encode_check.csv", ("dataset", "method"), (*TABLE, "Mean"), ("All", "Prune-RMQ"))
+        search = self.grid("search/search.csv", ("dataset",), (*TABLE, "Mean"))
+        for (ds, method), row in check.items():
+            column = "ALL" if method == "All" else "PRUNE_RMQ"
+            a, b = float(row["determination_ns_per_point"]), float(row["compression_ns_per_point"])
+            self.close(a, float(search[ds,][column]), (ds, column))
+            self.close(row["determination_minus_compression"], a-b, (ds, column))
+            self.assertTrue(0 <= int(row["rounds_search_higher"]) <= 50)
+
     def test_figure12_against_best_fixed_size(self):
         rows = self.grid("fixed/per_dataset.csv", ("dataset", "method"), TABLE, FIXED)
         expected = dict(AB=2, CS=2, CV=16, FS=8, MA=64, MS=64, MT=4, ON=2, RF=8, TW=4)
@@ -201,9 +249,7 @@ class ReportedTests(unittest.TestCase):
 
     def test_paired_write_differences(self):
         data = self.grid("figure17/per_sequence.csv", ("dataset", "method"), TABLE, ("Fixed", *ADAPTIVE))
-        expected = {(ds, "Fixed", "Prune-RMQ") for ds in TABLE}
-        expected.update((ds, a, b) for ds in ("MA", "MT")
-                        for a, b in (("Fixed", "Prune-Pow2"), ("Prune-Pow2", "Prune-RMQ")))
+        expected = {(ds, "Fixed", "Prune-Pow2") for ds in ("MA", "MT")}
         for pair in read(ROOT / "figure17/paired-writes.csv"):
             ds, a, b = pair["dataset"], pair["baseline"], pair["method"]
             self.assertIn((ds, a, b), expected)
@@ -230,7 +276,7 @@ class ReportedTests(unittest.TestCase):
             fixed, pow2, rmq = (int(sizes[ds, method]["encoded_bytes"]) for method in methods)
             self.assertGreaterEqual(fixed, pow2)
             self.assertGreaterEqual(pow2, rmq)
-        for method, slower in (("Prune-Pow2", {"ON"}), ("Prune-RMQ", {"FS", "MA", "MT"})):
+        for method, slower in (("Prune-Pow2", {"ON"}), ("Prune-RMQ", {"AB"})):
             self.assertEqual({ds for ds in TABLE if float(data[ds, method]["write_ns_per_point"])
                               > float(data[ds, "Fixed"]["write_ns_per_point"])}, slower)
             for ds in TABLE:
@@ -260,7 +306,8 @@ class ReportedTests(unittest.TestCase):
             self.assertFalse(expected)
 
     def test_round_variation(self):
-        for group, capacities, methods in (("sweep", CAPACITIES, METHODS), ("fixed", ("1024",), FIXED),
+        for group, capacities, methods in (("sweep", CAPACITIES, METHODS), ("methods", ("1024",), METHODS),
+                                           ("fixed", ("1024",), FIXED),
                                            ("search", ("1024",), SEARCH)):
             ops = ("search",) if group == "search" else ("encode", "decode")
             variation = self.grid(f"{group}/variation.csv", ("dataset", "capacity", "operation", "method"),

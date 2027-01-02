@@ -21,11 +21,10 @@ class SystemTests(unittest.TestCase):
                 self.assertEqual(system.table_counts(p), {"TW": 1024})
             for direct in (True, False):
                 env = system.environment(p, direct)
-                self.assertEqual(env["TSFILE_BENCHMARK_POW2_ONLY"], "0")
-                self.assertEqual(system.environment(p, direct, True)["TSFILE_BENCHMARK_POW2_ONLY"], "1")
+                self.assertEqual(len(env["TSFILE_BENCHMARK_METHOD_ORDER"]), 150)
                 self.assertEqual(env["TSFILE_BENCHMARK_DATA_REPEAT"], "1")
                 self.assertEqual(env["TSFILE_WRITE_FSYNC_CHUNK_BYTES"], "4096")
-                self.assertEqual(env["TSFILE_BENCHMARK_MEASURE_REPEATS"], "25")
+                self.assertEqual(env["TSFILE_BENCHMARK_MEASURE_REPEATS"], "50")
                 self.assertEqual(env["TSFILE_BENCHMARK_WARMUP"], "0")
                 self.assertEqual(env["TSFILE_WRITE_O_SYNC"], "1")
                 self.assertEqual(env["TSFILE_READ_IO_MATCH_MAX_PASSES"], "1")
@@ -35,9 +34,8 @@ class SystemTests(unittest.TestCase):
     def setUp(self):
         self.counts = {"TW": 1025}
         self.writes, self.reads = [], []
-        for i in range(50):
-            pair = system.BASELINE if i < 25 else system.BASELINE[::-1]
-            for mode in (*pair, system.POW2):
+        for i, group in enumerate(system.method_order()):
+            for mode in group:
                 size = {"PackSize8": 4097, "PrunePow2": 4096, "OptimalPackSize": 4095}[mode]
                 row = {"Dataset": "TW.bin", "Mode": mode, "Points": 1025,
                        "TsFile Size (bytes)": size, "Read Passes": 1,
@@ -69,151 +67,78 @@ class SystemTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 system.summarize(self.writes, rows, self.counts)
 
-    def test_pow2_only_report(self):
-        with TemporaryDirectory() as tmp:
-            out = Path(tmp)
-            writes, reads = [[dict(row, Dataset=ds + ".bin") for ds in system.TABLE
-                              for row in batch if row["Mode"] == system.POW2]
-                             for batch in (self.writes, self.reads)]
-            counts = dict.fromkeys(system.TABLE, 1025)
-            system.report(out, writes, reads, counts, pow2_only=True)
-            for name in ("means.csv", "per_sequence.csv", "stream-sizes.csv", "variation.csv"):
-                rows = read(out / name)
-                baseline = [r for r in read(system.PUBLISHED / name) if r["method"] != "Prune-Pow2"]
-                self.assertEqual([r for r in rows if r["method"] != "Prune-Pow2"], baseline)
-                fresh = [r for r in rows if r["method"] == "Prune-Pow2"]
-                self.assertEqual(len(fresh)*2, len(baseline))
-                for bad in (fresh[:-1], fresh + fresh[:1]):
-                    with self.assertRaises(ValueError):
-                        system.add_published_baselines(name, bad)
-            averages = read(out / "means.csv")
-            self.assertEqual([r["method"] for r in averages], list(system.MODES.values()))
-            self.assertAlmostEqual(float(averages[1]["ratio"]), 8*1025/4096)
+    def test_method_order(self):
+        order = system.method_order()
+        self.assertEqual(len(order), 50)
+        self.assertEqual(order, system.method_order())
+        for group in order:
+            self.assertCountEqual(group, system.MODES)
+        for i in range(0, 48, 6):
+            self.assertEqual(len(set(order[i:i+6])), 6)
+        for pos in range(3):
+            self.assertEqual(sorted([g[pos] for g in order].count(m) for m in system.MODES), [16, 17, 17])
+        for direct in (False, True):
+            sequence = system.environment(Path.cwd(), direct)["TSFILE_BENCHMARK_METHOD_ORDER"]
+            self.assertEqual([tuple(system.MODES)[int(x)] for x in sequence],
+                             [m for group in order for m in group])
 
-    def test_driver_phases(self):
-        for only in (False, True):
-            with self.subTest(pow2_only=only), TemporaryDirectory() as tmp:
-                out = Path(tmp) / "new-run"
-                argv = ["system.py", "test-binary", "inputs", str(out), "--cpu", "3", "--read-cpu", "4"]
-                if only:
-                    argv.append("--pow2-only")
-                expected = [] if only else [("write", 3, False, False), ("read", 4, True, False)]
-                expected.extend([("pow2/write", 3, False, True), ("pow2/read", 4, True, True)])
-                order = []
-
-                def phase(binary, folder, work, cpu, direct, counts, pow2_only=False):
-                    order.append((work.relative_to(out).as_posix(), cpu, direct, pow2_only))
-                    batch = self.reads if direct else self.writes
-                    return [r for r in batch if (r["Mode"] == system.POW2) == pow2_only]
-
-                with patch.object(system.sys, "argv", argv), patch.object(system.sys, "platform", "linux"), \
-                        patch.object(system.os, "sched_getaffinity", return_value={3, 4}, create=True), \
-                        patch.object(system, "table_counts", return_value=self.counts), \
-                        patch.object(system, "phase", phase), patch.object(system, "report") as report:
-                    system.main()
-                self.assertEqual(order, expected)
-                report.assert_called_once()
-                _, writes, reads, counts, used_baselines = report.call_args.args
-                self.assertEqual(used_baselines, only)
-                self.assertEqual(counts, self.counts)
-                for batch in (writes, reads):
-                    self.assertEqual(len(batch), 50 if only else 150)
-                    self.assertEqual({r["Mode"] for r in batch}, {system.POW2} if only else set(system.MODES))
-
-    def test_joint_write_schedule(self):
+    def test_complete_rounds(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            scheduled = system.write_order()
-            env = system.environment(root, False, joint=True)
-            sequence = env["TSFILE_BENCHMARK_WRITE_ORDER"]
-            self.assertEqual(len(sequence), 150)
-            self.assertEqual(scheduled, system.write_order())
-            for j in range(3):
-                self.assertEqual(sorted(sequence[j::3].count(m) for m in "012"), [16, 17, 17])
-            for i in range(0, 48, 6):
-                self.assertEqual(len(set(scheduled[i:i+6])), 6)
-            with self.assertRaises(ValueError):
-                system.environment(root, True, joint=True)
-            batch = []
-            messages = ["[benchmark] dataset=MT.bin points=1025 repeat=1 io_block_bytes=4096",
-                        "[selector] exhaustive_match=PASS page_values=1024",
-                        "[selector] exhaustive_match=PASS page_values=1024"]
-            for r, order in enumerate(scheduled):
-                self.assertCountEqual(order, system.MODES)
-                for j, mode in enumerate(order):
-                    self.assertEqual(tuple(system.MODES)[int(sequence[r*3+j])], mode)
-                    row = next(x for x in self.writes if x["Mode"] == mode)
-                    batch.append(dict(row, Dataset="MT.bin"))
-                    messages.append(f"[measure] {mode} dataset=MT.bin iter={r} pos={j}")
-            messages.append("[  PASSED  ] 1 test.")
-            write(root / "checkpoint.csv", batch)
-            write(root / "raw_samples.csv", batch)
-            log = root / "run.log"
-            log.write_text("\n".join(messages))
-            checked = system.read_measurements(root, "MT", 1025, False, joint=True)
-            self.assertEqual(len(checked), 150)
-            self.assertEqual(len(system.paired_writes(checked, {"MT": 1025})), 3)
-            messages[3], messages[4] = messages[4], messages[3]
-            log.write_text("\n".join(messages))
-            with self.assertRaises(ValueError):
-                system.read_measurements(root, "MT", 1025, False, joint=True)
-
-    def test_joint_report_preserves_other_results(self):
-        with TemporaryDirectory() as tmp:
-            out = Path(tmp)
-            sizes = read(system.PUBLISHED / "stream-sizes.csv")
-            counts = {r["dataset"]: int(r["points"]) for r in sizes if r["dataset"] in system.JOINT_WRITES}
-            measured = []
-            for name, n in counts.items():
-                for order in system.write_order():
-                    for mode in order:
-                        row = next(r for r in self.writes if r["Mode"] == mode)
-                        size = next(r["encoded_bytes"] for r in sizes
-                                    if r["dataset"] == name and r["method"] == system.MODES[mode])
-                        measured.append({**row, "Dataset": name + ".bin", "Points": n, "TsFile Size (bytes)": size})
-            system.report_joint_only(out, measured, counts)
-            for new, prior in zip(read(out / "per_sequence.csv"), read(system.PUBLISHED / "per_sequence.csv")):
-                if prior["dataset"] not in counts:
-                    self.assertEqual(new, prior)
+            for direct, batch in ((False, self.writes), (True, self.reads)):
+                folder = root / str(direct)
+                folder.mkdir()
+                write(folder / "raw_samples.csv", batch)
+                write(folder / "checkpoint.csv", batch)
+                lines = ["dataset=TW.bin points=1025 repeat=1 io_block_bytes=4096"]
+                if direct:
+                    lines.append("[read-only] prepare_untimed=1 read_passes=1 io_block_bytes=4096")
                 else:
-                    self.assertNotEqual(new["write_ns_per_point"], prior["write_ns_per_point"])
-                    for key in ("ratio", "read_ns_per_point", "decode_ns_per_point", "read_io_ns_per_point"):
-                        self.assertEqual(new[key], prior[key])
-            self.assertEqual(len(read(out / "paired-writes.csv")), 14)
-            with self.assertRaises(ValueError):
-                system.report_joint_only(out, measured[:-1], counts)
+                    lines += ["[selector] exhaustive_match=PASS page_values=1024"] * 2
+                for i, r in enumerate(batch):
+                    lines.append(f"[measure] {r['Mode']} dataset=TW.bin iter={i//3} pos={i%3}")
+                    if direct:
+                        lines += ["[cache] eviction=PASS resident_pages=0 ",
+                                  "[direct-cache] resident_pages_after=0 ",
+                                  f"[storage-read] mode={r['Mode']} file_bytes={r['TsFile Size (bytes)']} "
+                                  f"read_bytes={r['Storage Read (bytes)']} passes=1"]
+                lines.append("[  PASSED  ] 1 test.")
+                log = folder / "run.log"
+                good = "\n".join(lines)
+                log.write_text(good)
+                self.assertEqual(len(system.read_measurements(folder, "TW", 1025, direct)), 150)
+                for key in ("pos=2", "4096", "resident_pages_after=0" if direct else "exhaustive_match=PASS"):
+                    log.write_text(good.replace(key, "invalid", 1))
+                    with self.assertRaises(ValueError):
+                        system.read_measurements(folder, "TW", 1025, direct)
+                log.write_text(good)
+                point = folder / "checkpoint.csv"
+                point.write_text(point.read_text().replace("1025", "1024", 1))
+                with self.assertRaises(ValueError):
+                    system.read_measurements(folder, "TW", 1025, direct)
 
-    def test_order_and_checkpoints(self):
-        for pow2 in (False, True):
-            with self.subTest(pow2=pow2):
-                self.check_order(pow2)
-
-    def check_order(self, pow2):
-        writes = [r for r in self.writes if (r["Mode"] == system.POW2) == pow2]
-        group = 1 if pow2 else 2
+    def test_pairing_and_report(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write(root / "checkpoint.csv", writes)
-            write(root / "raw_samples.csv", sorted(writes, key=lambda r: r["Mode"]))
-            lines = ["[benchmark] dataset=TW.bin points=1025 repeat=1 io_block_bytes=4096",
-                     "[selector] exhaustive_match=PASS page_values=1024"]
-            lines += [f"[measure] {r['Mode']} dataset=TW.bin iter={j//group}" for j, r in enumerate(writes)]
-            lines.append("[  PASSED  ] 1 test.")
-            log = root / "run.log"
-            text = "\n".join(lines)
-            log.write_text(text)
-            self.assertEqual(len(system.read_measurements(root, "TW", 1025, False, pow2)), 50 * group)
-            with self.assertRaises(ValueError):
-                system.read_measurements(root, "TW", 1025, False, not pow2)
-            for marker, replacement in (("iter=25", "iter=26"), ("repeat=1", "repeat=2"), ("4096", "512")):
-                log.write_text(text.replace(marker, replacement))
+            system.report(root, self.writes, self.reads, self.counts)
+            self.assertEqual(len(read(root / "per_sequence.csv")), 3)
+            self.assertEqual(len(read(root / "variation.csv")), 18)
+            self.assertEqual(len(read(root / "paired-writes.csv")), 3)
+            for rows in (self.writes[:-1], self.writes[::-1]):
                 with self.assertRaises(ValueError):
-                    system.read_measurements(root, "TW", 1025, False, pow2)
-            log.write_text(text)
-            checkpoint = root / "checkpoint.csv"
-            checkpoint.write_text(checkpoint.read_text().replace(writes[0]["Mode"], "OptimalPackSize", 1))
-            with self.assertRaises(ValueError):
-                system.read_measurements(root, "TW", 1025, False, pow2)
+                    system.paired_writes(rows, self.counts)
+
+    def test_both_phases_measure_all_methods(self):
+        with TemporaryDirectory() as tmp:
+            argv = ["system.py", "test-binary", "inputs", str(Path(tmp) / "out")]
+            with patch.object(system.sys, "argv", argv), patch.object(system.sys, "platform", "linux"), \
+                    patch.object(system.os, "sched_getaffinity", return_value={3}, create=True), \
+                    patch.object(system, "table_counts", return_value=self.counts), \
+                    patch.object(system, "phase", side_effect=[self.writes, self.reads]) as phase:
+                system.main()
+            self.assertEqual([(c.args[4], c.args[5]) for c in phase.call_args_list],
+                             [(False, self.counts), (True, self.counts)])
+            self.assertEqual(len(read(Path(tmp) / "out/means.csv")), 3)
 
 
 if __name__ == "__main__":

@@ -1,13 +1,14 @@
 """In-memory BP experiments and search ablations. Run from the repository root."""
 import argparse
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from math import fsum
 import os
 from pathlib import Path
 import random
-from statistics import mean
+from statistics import mean, median, stdev
 import struct
 import subprocess
 
@@ -25,6 +26,11 @@ NAMES = {"FIXED": "Fixed", "POWERS2_PRUNE": "Prune-Pow2", "ALL": "All", "PRUNE_R
 # Numeric indices follow the method order in bench.cpp.
 BP_METHODS = ("Fixed", "All", "Prune-Pow2", "Prune-RMQ")
 SEARCH = ("ALL", "PRUNE", "RMQ", "PRUNE_RMQ", "POW2", "PRUNE_POW2")
+# These indices match the selector dispatch table in bench.cpp.
+SELECTORS = SEARCH + ("NO45", "NO23", "NO1", "POW_NO1", "POW_NO23")
+RULES = ("Integer multiples", "Lower bounds", "Monotonicity")
+COUNTED_POLICIES = ("None", RULES[2], RULES[1], RULES[0])
+QUERY_FIELDS = ("full_rmq", "tail_rmq", "probe_rmq", "direct_endpoints")
 COUNTS = ("evaluated", "prop1", "prop2", "prop3", "prop4", "prop5")
 METRICS = ("ratio", "encode_ns_per_point", "decode_ns_per_point", "pruned_pct",
            "multiples_pct", "bounds_pct", "monotonicity_pct")
@@ -66,79 +72,107 @@ def prepare_example(out, path):
     write(out / "example.csv", costs)
 
 
-def measure(process, variants, seed, smoke, dest):
+def measure(variants, seed, smoke, dest):
+    """Calibrate each operation, then shuffle all operations within each round."""
     rng = random.Random(seed)
     totals = Counter()
     batches = {}
 
-    def run(phase, index, count):
+    def run(proc, phase, index, count):
         warmup = 0 if smoke else 200_000_000
-        print(phase, index, count, warmup, file=process.stdin, flush=True)
-        elapsed = int(process.stdout.readline())
+        print(phase, index, count, warmup, file=proc.stdin, flush=True)
+        elapsed = int(proc.stdout.readline())
         check(elapsed > 0, "nonpositive duration")
         return elapsed
 
-    # Calibrate outside the measured rounds, separately for every phase and method.
     rng.shuffle(variants)
-    for phase, index in variants:
-        elapsed = run(phase, index, 0)
-        batches[phase, index] = 1 if smoke else min(10000, (25_000_000 + elapsed - 1) // elapsed)
+    for proc, phase, index, name in variants:
+        elapsed = run(proc, phase, index, 0)
+        batches[phase, name] = 1 if smoke else min(10000, (25_000_000 + elapsed - 1) // elapsed)
+    check(len(batches) == len(variants), "duplicate operation")
     with dest.open("x", newline="") as raw:
         writer = csv.writer(raw)
         writer.writerow(("round", "phase", "method", "batches", "ns"))
         for r in range(ROUNDS):
             rng.shuffle(variants)
-            for phase, index in variants:
-                name = (SEARCH if phase == "S" else BP_METHODS)[index]
-                count = batches[phase, index]
-                elapsed = run(phase, index, count)
+            for proc, phase, index, name in variants:
+                count = batches[phase, name]
+                elapsed = run(proc, phase, index, count)
                 totals[phase, name, r] = elapsed / count
                 writer.writerow((r, phase, name, count, elapsed))
     return totals
 
 
-def partition(command, job, cpu, modes, smoke, out, fixed_size=None):
-    label, path, offset, n, cap, seq = job
-    prefix = [] if cpu is None else ["taskset", "-c", str(cpu)]
-    cmd = prefix + command + [path, str(offset), str(n), str(cap)]
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.PIPE, text=True) as p:
-        first = p.stdout.readline()
-        if not first:
-            raise RuntimeError(f"BP worker failed for {label} at offset {offset}, capacity {cap}")
-        ties = int(first)
-        counts = {}
-        for name in BP_METHODS:
-            size, *stats = map(int, p.stdout.readline().split())
-            check(len(stats) == 6 and size > 0, "missing byte or candidate counts")
-            counts[name] = Counter(dict(zip(COUNTS, stats)), compressed_bytes=size)
-        hist = Counter()
-        for line in p.stdout:
-            if line.strip() == "ready":
-                break
+def preflight(proc, n, cap, ablation):
+    first = proc.stdout.readline()
+    check(first, "BP preflight failed")
+    counts, hist, calls = {}, Counter(), []
+    for name in BP_METHODS:
+        size, *stats = map(int, proc.stdout.readline().split())
+        check(len(stats) == 6 and size > 0, "missing byte or candidate counts")
+        counts[name] = Counter(dict(zip(COUNTS, stats)), compressed_bytes=size)
+    for line in proc.stdout:
+        if line.strip() == "ready":
+            break
+        if line.startswith("queries "):
+            calls.append(Counter(dict(zip(QUERY_FIELDS, map(int, line.split()[1:]), strict=True))))
+        else:
             size, pages = map(int, line.split())
             hist[size] = pages
-        check(sum(hist.values()) == (n+cap-1)//cap, "incomplete page histogram")
+    else:
+        raise RuntimeError("incomplete BP preflight")
+    check(len(calls) == (len(COUNTED_POLICIES) if ablation else 0), "missing query counters")
+    check(sum(hist.values()) == (n + cap - 1) // cap, "incomplete page histogram")
+    return hist, int(first), counts, calls
+
+
+def partition(commands, job, cpu, modes, smoke, out):
+    label, path, offset, n, cap, seq = job
+    prefix = [] if cpu is None else ["taskset", "-c", str(cpu)]
+    args = [path, str(offset), str(n), str(cap)]
+    profile = "pruning" in modes
+    if profile:
+        args.append("--ablation")
+    with ExitStack() as stack:
+        def start(size):
+            child = subprocess.Popen(prefix + commands[size] + args, stdout=subprocess.PIPE,
+                                     stdin=subprocess.PIPE, text=True)
+            return stack.enter_context(child)
+
+        p = start(8)
+        hist, ties, counts, calls = preflight(p, n, cap, profile)
         variants = []
-        if "sweep" in modes:
-            variants += [(op, i) for op in ("E", "D") for i in range(4)]
-        if fixed_size is not None:
-            indices = (0, 3) if fixed_size == 8 else (0,)
-            variants += [(op, i) for op in ("E", "D") for i in indices]
-        if "pow2" in modes:
-            variants += [(op, 2) for op in ("E", "D")]
+        seed = 20261225 + cap + seq
+        if modes & {"methods", "sweep"}:
+            variants += [(p, op, i, name) for op in ("E", "D") for i, name in enumerate(BP_METHODS)]
+        if "fixed" in modes:
+            # Each size has a compile-time constant. Only the selected executable
+            # receives a timing command, and it finishes before the next starts.
+            seed += 1000003
+            for size in FIXED_SIZES:
+                other, info = p, counts
+                if size != 8:
+                    other = start(size)
+                    h, t, info, _ = preflight(other, n, cap, False)
+                    check(h == hist and t == ties, "fixed build changed the optimal sizes")
+                key = f"Fixed-{size}"
+                counts[key] = info["Fixed"]
+                variants += [(other, op, 0, key) for op in ("E", "D")]
+            variants += [(p, op, i, BP_METHODS[i]) for op in ("E", "D") for i in (2, 3)]
         if "search" in modes:
-            variants += [("S", i) for i in range(6)]
+            variants += [(p, "S", i, name) for i, name in enumerate(SEARCH)]
+            if "sweep" not in modes:
+                variants += [(p, "E", i, BP_METHODS[i]) for i in (1, 3)]
+        if profile:
+            selectors = range(6, len(SELECTORS)) if "search" in modes else (3, 5, 6, 7, 8, 9, 10)
+            variants += [(p, "S", i, SELECTORS[i]) for i in selectors]
         times = Counter()
-        # Run the optimized restricted search separately with identical settings.
-        for special in (False, True):
-            subset = [(op, i) for op, i in variants if (i == (5 if op == "S" else 2)) == special]
-            if subset:
-                suffix = f"fixed-{fixed_size}" if fixed_size else ("pow2" if special else "base")
-                dest = out / label / f"{offset}_{cap}_{suffix}.csv"
-                times.update(measure(p, subset, 20261225+cap+seq, smoke, dest))
-        p.stdin.close()
-        check(p.wait() == 0, "C++ worker failed")
-    return label, cap, hist, ties, counts, times
+        if variants:
+            times = measure(variants, seed, smoke, out / label / f"{offset}_{cap}.csv")
+        for child in {p} | {v[0] for v in variants}:
+            child.stdin.close()
+            check(child.wait() == 0, "C++ worker failed")
+    return (label, cap, hist, ties, counts, times), calls
 
 
 def variation_row(label, cap, phase, method, rounds):
@@ -149,51 +183,55 @@ def variation_row(label, cap, phase, method, rounds):
                 **timing_stats(rounds))
 
 
-def fixed_comparison(out, datasets, jobs, cpus, baseline):
-    """Figure 12. Vary only the compiled fixed size, keeping 1024-value pages."""
-    commands = {s: baseline if s == 8 else compile_bp(out, s) for s in FIXED_SIZES}
+def round_times(parts, n, phase, name):
+    timings = [part[-1] for part in parts]
+    check(all(t[phase, name, r] > 0 for t in timings for r in range(ROUNDS)), "missing round")
+    return [fsum(t[phase, name, r] for t in timings) / n for r in range(ROUNDS)]
 
-    def worker(i, restricted):
-        results = []
-        for job in jobs[i::len(cpus)]:
-            order = list(FIXED_SIZES)
-            random.Random(20261225 + job[4] + job[5]).shuffle(order)
-            for size in ([None] if restricted else order):
-                cmd = baseline if restricted else commands[size]
-                modes = {"pow2"} if restricted else set()
-                label, _, _, _, counts, times = partition(cmd, job, cpus[i], modes, False, out, size)
-                for name in sorted({key[1] for key in times}):
-                    method = f"Fixed-{size}" if name == "Fixed" else name
-                    durations = [times[phase, name, r] for phase in ("E", "D") for r in range(ROUNDS)]
-                    check(min(durations) > 0, "missing fixed comparison round")
-                    results.append((label, method, counts[name]["compressed_bytes"], durations))
-        return results
 
-    parts = defaultdict(list)
-    with ThreadPoolExecutor(max_workers=len(cpus)) as pool:
-        for restricted in (False, True):
-            futures = [pool.submit(worker, i, restricted) for i in range(len(cpus))]
-            for future in futures:
-                for label, method, length, durations in future.result():
-                    parts[label, method].append((length, durations))
+def fixed_comparison(label, n, parts, variation):
+    for method in [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]:
+        size = sum(part[4][method]["compressed_bytes"] for part in parts)
+        row = dict(dataset=label, method=method, n=n, compressed_bytes=size, compression_ratio=8*n/size)
+        for phase in ("E", "D"):
+            stats = variation_row(label, 1024, phase, method, round_times(parts, n, phase, method))
+            variation.append(stats)
+            row[stats["operation"] + "_ns_per_point"] = stats["mean_ns_per_point"]
+        yield row
 
-    rows, variation = [], []
-    for label, path in datasets:
-        n = path.stat().st_size // 8
-        methods = [f"Fixed-{s}" for s in FIXED_SIZES] + ["Prune-Pow2", "Prune-RMQ"]
-        for method in methods:
-            group = parts[label, method]
-            check(len(group) == (n + SHARD - 1) // SHARD, "missing input range")
-            size = sum(length for length, _ in group)
-            rounds = [fsum(t) / n for t in zip(*(times for _, times in group), strict=True)]
-            variation.append(variation_row(label, 1024, "E", method, rounds[:ROUNDS]))
-            variation.append(variation_row(label, 1024, "D", method, rounds[ROUNDS:]))
-            rows.append(dict(dataset=label, method=method, n=n, compressed_bytes=size,
-                             compression_ratio=8*n/size, encode_ns_per_point=mean(rounds[:ROUNDS]),
-                             decode_ns_per_point=mean(rounds[ROUNDS:])))
-    write(out / "per_dataset.csv", rows)
-    write(out / "means.csv", means(rows, ("method",), FIXED_METRICS))
-    write(out / "variation.csv", variation)
+
+def pruning_results(label, n, parts, calls):
+    """Each contrast uses the complete policy as its numerator."""
+    pages = (n + 1023) // 1024
+    queries = []
+    for i, omitted in enumerate(COUNTED_POLICIES):
+        sums = sum((c[i] for c in calls), Counter())
+        q = sums["full_rmq"] + sums["tail_rmq"] + sums["probe_rmq"]
+        queries.append(dict(dataset=label, omitted=omitted, pages=pages,
+                            **{k: sums[k] for k in QUERY_FIELDS}, queries=q, queries_per_page=q/pages))
+    results = []
+    comparisons = (("Prune-RMQ", 3, (8, 7, 6)), ("Prune-Pow2", 5, (9, 10)))
+    for algorithm, full_id, disabled in comparisons:
+        full = round_times(parts, n, "S", SELECTORS[full_id])
+        for rule, index in zip(RULES, disabled):
+            off = round_times(parts, n, "S", SELECTORS[index])
+            delta = [b - a for a, b in zip(full, off)]
+            results.append(dict(algorithm=algorithm, dataset=label, rule=rule,
+                                full_ns_per_point=mean(full), without_ns_per_point=mean(off),
+                                search_time_saving_pct=100 * (1 - mean(full)/mean(off)),
+                                paired_sd_ns_per_point=stdev(delta), wins=sum(d > 0 for d in delta),
+                                rounds=ROUNDS))
+    return results, queries
+
+
+def encode_check(groups):
+    """Figure 14 checks total encoding and selector cost in independent calls."""
+    for (label, method), (search, encode) in groups.items():
+        delta = [a - b for a, b in zip(search, encode)]
+        yield dict(dataset=label, method=method, determination_ns_per_point=mean(search),
+                   compression_ns_per_point=mean(encode), determination_minus_compression=mean(delta),
+                   paired_delta_sd=stdev(delta), paired_delta_median=median(delta),
+                   rounds_search_higher=sum(x > 0 for x in delta))
 
 
 def summarize(label, n, cap, parts, modes, variation=None):
@@ -219,7 +257,7 @@ def summarize(label, n, cap, parts, modes, variation=None):
     if "search" in modes:
         search = dict(dataset=label, **{m: avg("S", m) for m in SEARCH})
     perf = []
-    if "sweep" in modes:
+    if modes & {"methods", "sweep", "pruning"}:
         full, tail = divmod(n, cap)
         expected = {"Prune-RMQ": n, "Prune-Pow2": full * cap.bit_length() + tail.bit_length()}
         for name in NAMES.values():
@@ -229,6 +267,13 @@ def summarize(label, n, cap, parts, modes, variation=None):
             if name == "Prune-Pow2":
                 check(c["prop4"] == c["prop5"] == 0, "unexpected monotonicity pruning")
             unit = 100 / candidates if candidates else 0
+            if modes == {"pruning"}:
+                if candidates:
+                    perf.append(dict(dataset=label, capacity=cap, transform="BP", method=name,
+                                     multiples_pct=unit*c["prop1"], bounds_pct=unit*(c["prop2"]+c["prop3"]),
+                                     monotonicity_pct=unit*(c["prop4"]+c["prop5"]),
+                                     pruned_pct=unit*(candidates-c["evaluated"])))
+                continue
             perf.append(dict(dataset=label, capacity=cap, transform="BP", method=name,
                              ratio=n*8/c["compressed_bytes"], encode_ns_per_point=avg("E", name),
                              decode_ns_per_point=avg("D", name), pruned_pct=unit*(candidates-c["evaluated"]),
@@ -263,7 +308,7 @@ def comparisons(averages):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=("smoke", "prepare", "sweep", "fixed", "search"))
+    parser.add_argument("task", choices=("smoke", "prepare", "methods", "sweep", "fixed", "search", "pruning"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--capacity", choices=CAPS, type=int)
@@ -278,22 +323,24 @@ def main():
     datasets = [] if smoke else list(inputs(args.input, args.datasets))
     cpus = cores(args.workers)
     out.mkdir(parents=True, exist_ok=False)
-    command = compile_bp(out)
+    commands = {8: compile_bp(out)}
+    if args.task == "fixed":
+        commands.update({size: compile_bp(out, size) for size in FIXED_SIZES if size != 8})
     if smoke:
-        subprocess.run(command, check=True)
+        subprocess.run(commands[8], check=True)
         path = out / "synthetic.bin"
         with path.open("xb") as f:
             for i in range(2051):
                 f.write(struct.pack("<q", -3 if i < 1024 else (i * 31) % 513))
         datasets = [("synthetic", path)]
-    modes = {"prepare", "sweep", "search"} if smoke else {args.task}
+    modes = {"prepare", "sweep", "search", "pruning"} if smoke else {args.task}
     caps = ((args.capacity,) if args.capacity else CAPS) if args.task == "sweep" else (1024,)
     for label, path in datasets:
         (out / label).mkdir()
         if "prepare" in modes and label == "TW":
             prepare_example(out, path)
     performance, search, histogram, ties = [], [], [], []
-    variation = []
+    variation, effects, counters, crosscheck = [], [], [], {}
     for cap in caps:
         jobs = []
         for label, path in datasets:
@@ -301,19 +348,31 @@ def main():
             for offset in range(0, n, SHARD):
                 jobs.append((label, path, offset, min(SHARD, n-offset), cap, len(jobs)+1))
         jobs.sort(key=lambda job: -job[3])
-        if args.task == "fixed":
-            return fixed_comparison(out, datasets, jobs, cpus, command)
 
         def worker(i):
-            return [partition(command, j, cpus[i], modes, smoke, out) for j in jobs[i::len(cpus)]]
+            return [partition(commands, j, cpus[i], modes, smoke, out) for j in jobs[i::len(cpus)]]
 
-        runs = defaultdict(list)
+        runs, calls = defaultdict(list), defaultdict(list)
         with ThreadPoolExecutor(max_workers=len(cpus)) as pool:
             for results in pool.map(worker, range(len(cpus))):
-                for part in results:
+                for part, work in results:
                     runs[part[0]].append(part)
+                    calls[part[0]].append(work)
         for label, path in datasets:
-            hist, count, rows, times = summarize(label, path.stat().st_size // 8, cap, runs[label], modes, variation)
+            n = path.stat().st_size // 8
+            parts = runs[label]
+            check(len(parts) == (n + SHARD - 1) // SHARD, "incomplete ranges")
+            if "fixed" in modes:
+                performance.extend(fixed_comparison(label, n, parts, variation))
+                continue
+            if "pruning" in modes:
+                contrasts, queries = pruning_results(label, n, parts, calls[label])
+                effects.extend(contrasts)
+                counters.extend(queries)
+            if "search" in modes:
+                for method, key in (("All", "ALL"), ("Prune-RMQ", "PRUNE_RMQ")):
+                    crosscheck[label, method] = (round_times(parts, n, "S", key), round_times(parts, n, "E", method))
+            hist, count, rows, times = summarize(label, n, cap, parts, modes, variation)
             if "prepare" in modes:
                 histogram.extend(dict(dataset=label, transform="BP", s=s, pages=hist[s]) for s in sorted(hist))
                 ties.append(dict(dataset=label, pages=sum(hist.values()), tied=count))
@@ -335,10 +394,20 @@ def main():
                                    for i in range(64)])
     if performance:
         write(out / "per_dataset.csv", performance)
-        averages = means(performance, ("capacity", "transform", "method"), METRICS)
-        write(out / "means.csv", averages)
-        write(out / "prune_rmq_vs_baselines.csv", comparisons(averages))
+        if "fixed" in modes:
+            write(out / "means.csv", means(performance, ("method",), FIXED_METRICS))
+        elif "methods" in modes or "sweep" in modes:
+            averages = means(performance, ("transform", "capacity", "method"), METRICS[:4])
+            write(out / "means.csv", averages)
+            write(out / "prune_rmq_vs_baselines.csv", comparisons(averages))
+    if effects:
+        write(out / "ablation.csv", effects)
+        write(out / "queries.csv", counters)
     if search:
+        for method in ("All", "Prune-RMQ"):
+            paired = [crosscheck[label, method] for label, _ in datasets]
+            crosscheck["Mean", method] = [[mean(samples) for samples in zip(*group)] for group in zip(*paired)]
+        write(out / "encode_check.csv", list(encode_check(crosscheck)))
         overall = means(search, (), SEARCH)[0]
         write(out / "search.csv", [savings(row) for row in search + [dict(dataset="Mean", **overall)]])
 
